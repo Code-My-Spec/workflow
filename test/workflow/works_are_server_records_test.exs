@@ -374,6 +374,30 @@ defmodule Workflow.WorksAreServerRecordsTest do
     stop(main)
   end
 
+  test "a work held for a resume the server already gave goes on at a restart; one still parked stays held",
+       %{main: main} do
+    # No slot is free, so going on is seen as waiting for one.
+    Application.put_env(:workflow, :manager, Map.put(Workflow.Manager.configured(), "cap", 0))
+    held = Path.join(Workflow.Run.works_dir(), "resume")
+    File.mkdir_p!(held)
+
+    for id <- ["i1", "i2"] do
+      work = %{"kind" => "issue", "id" => id, "repo" => main, "parked" => true, "event" => "said"}
+      File.write!(Path.join(held, "#{id}.json"), Jason.encode!(work))
+    end
+
+    server([
+      record(%{"id" => "i1", "claimed_by" => "loop-p1", "status" => "running"}),
+      record(%{"id" => "i2", "claimed_by" => "loop-p1", "status" => "parked"})
+    ])
+
+    capture_log(fn -> assert Workflow.Works.recover() == :ok end)
+
+    assert Path.wildcard(Path.join(held, "*.json")) == [Path.join(held, "i2.json")]
+    assert [slot] = Path.wildcard(Path.join([Workflow.Run.works_dir(), "slot", "*.json"]))
+    assert Path.basename(slot) == "i1.json"
+  end
+
   test "a restart recovers no more claimed works than the machine has slots; the rest wait for one",
        %{main: main} do
     test = self()
