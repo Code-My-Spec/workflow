@@ -199,19 +199,19 @@ defmodule Workflow.Run do
 
   @enforced ".code_my_spec/journeys/ENFORCED"
 
-  # A journey is enforced from its hand-in: the server signs the checkout's list
-  # with this journey on it, and the list lands with the journey. No server, or
-  # one too old to sign, leaves the list as it is.
+  # A journey is enforced from its hand-in: the server signs its line, which
+  # joins the checkout's list and lands with the journey. No server, or one too
+  # old to sign, leaves the list as it is.
   defp enforced(%{"kind" => "journey", "id" => id, "root" => root}) do
-    file =
+    lines =
       case File.read(Path.join(root, @enforced)) do
-        {:ok, file} -> file
-        _none -> nil
+        {:ok, file} -> String.split(file, "\n", trim: true)
+        _none -> []
       end
 
-    case Workflow.Server.call("enforce", %{"journey" => id, "file" => file}) do
-      {:ok, %{"file" => signed}} ->
-        [{@enforced, signed}]
+    case Workflow.Server.call("enforce", %{"journey" => id}) do
+      {:ok, %{"line" => line}} ->
+        [{@enforced, Enum.map_join(Enum.sort(Enum.uniq([line | lines])), &(&1 <> "\n"))}]
 
       other ->
         Logger.warning("[Workflow #{id}] not put on the enforced list: #{inspect(other)}")

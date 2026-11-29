@@ -30,7 +30,7 @@ defmodule Workflow.AWorkCannotTakeAJourneyOffTheEnforcedListTest do
         ],
         do: git!(main, args)
 
-    list!(main, "one\nsigned k s\n", "initial")
+    list!(main, "one s1\n", "initial")
 
     was = Application.get_env(:workflow, :push)
     Application.put_env(:workflow, :push, %{"remote" => "nowhere", "branch" => "main"})
@@ -48,9 +48,9 @@ defmodule Workflow.AWorkCannotTakeAJourneyOffTheEnforcedListTest do
       Workflow.Checkout.promote(copy, %{main_copy: main}, id)
     end
 
-    assert %{"status" => "refused", "note" => note} = promote.("drops", "two\nsigned k s\n")
+    assert %{"status" => "refused", "note" => note} = promote.("drops", "two s2\n")
     assert note =~ "no longer lists one"
-    assert File.read!(Path.join(main, @enforced)) == "one\nsigned k s\n"
+    assert File.read!(Path.join(main, @enforced)) == "one s1\n"
 
     # Deleting the list is taking every journey off it.
     behind = Path.join(dir, "behind")
@@ -59,7 +59,7 @@ defmodule Workflow.AWorkCannotTakeAJourneyOffTheEnforcedListTest do
     git!(behind, ["commit", "-q", "-m", "dropped"])
     assert %{"status" => "refused"} = Workflow.Checkout.promote(behind, %{main_copy: main}, "b")
 
-    assert %{"status" => "promoted"} = promote.("adds", "one\ntwo\nsigned k s\n")
-    assert File.read!(Path.join(main, @enforced)) == "one\ntwo\nsigned k s\n"
+    assert %{"status" => "promoted"} = promote.("adds", "one\ntwo s2\n")
+    assert File.read!(Path.join(main, @enforced)) == "one\ntwo s2\n"
   end
 end

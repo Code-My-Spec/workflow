@@ -949,16 +949,14 @@ defmodule Workflow.Checkout do
 
   @enforced ".code_my_spec/journeys/ENFORCED"
 
-  # The server's signed list of enforced journeys only grows. An older list is
-  # still validly signed, so only here can one be told from the newest: a work
+  # The list of enforced journeys only grows. A list with a line gone still
+  # checks, each line being signed by itself, so only here is it caught: a work
   # that takes a journey off the main copy's list, or the list away, does not land.
   defp keeps_enforced(main_copy, commit) do
     slugs = fn rev ->
       case git(main_copy, ["show", "#{rev}:#{@enforced}"]) do
         {:ok, file} ->
-          file
-          |> String.split("\n", trim: true)
-          |> Enum.reject(&String.starts_with?(&1, "signed "))
+          for line <- String.split(file, "\n", trim: true), do: hd(String.split(line))
 
         _none ->
           []
@@ -982,7 +980,7 @@ defmodule Workflow.Checkout do
           "status" => "refused",
           "note" =>
             "#{@enforced} no longer lists #{Enum.join(gone, ", ")}. Only the server writes " <>
-              "that file: restore it from the main copy's branch, and commit."
+              "its lines: put the main copy's lines back beside your own, and commit."
         }
     end
   end
