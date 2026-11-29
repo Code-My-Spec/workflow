@@ -965,7 +965,15 @@ defmodule Workflow.Checkout do
       end
     end
 
-    case slugs.("HEAD") -- slugs.(commit) do
+    # What the merge would leave, not the work's own copy: a work that never
+    # merged the main copy's newest list still lands with it.
+    merged =
+      case git(main_copy, ["merge-tree", "--write-tree", "HEAD", commit]) do
+        {:ok, tree} -> tree |> String.split() |> List.first(commit)
+        _conflicts_or_old_git -> commit
+      end
+
+    case slugs.("HEAD") -- slugs.(merged) do
       [] ->
         :ok
 

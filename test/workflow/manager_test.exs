@@ -1107,7 +1107,7 @@ defmodule Workflow.ManagerTest do
           {"", 0}
 
         # No enforced list in these checkouts.
-        {"git", ["show" | _]} ->
+        {"git", [show | _]} when show in ["show", "merge-tree"] ->
           {"", 128}
 
         {"git", ["merge" | _]} ->

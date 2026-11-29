@@ -52,6 +52,13 @@ defmodule Workflow.AWorkCannotTakeAJourneyOffTheEnforcedListTest do
     assert note =~ "no longer lists one"
     assert File.read!(Path.join(main, @enforced)) == "one\nsigned k s\n"
 
+    # Deleting the list is taking every journey off it.
+    behind = Path.join(dir, "behind")
+    git!(main, ["worktree", "add", "-q", "-b", "story/behind", behind, "HEAD~0"])
+    git!(behind, ["rm", "-q", @enforced])
+    git!(behind, ["commit", "-q", "-m", "dropped"])
+    assert %{"status" => "refused"} = Workflow.Checkout.promote(behind, %{main_copy: main}, "b")
+
     assert %{"status" => "promoted"} = promote.("adds", "one\ntwo\nsigned k s\n")
     assert File.read!(Path.join(main, @enforced)) == "one\ntwo\nsigned k s\n"
   end

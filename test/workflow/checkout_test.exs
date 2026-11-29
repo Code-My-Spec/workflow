@@ -25,7 +25,7 @@ defmodule Workflow.CheckoutTest do
           {"#{tree}\n", 0}
 
         # No enforced list in these checkouts.
-        {"git", ["show" | _]} ->
+        {"git", [show | _]} when show in ["show", "merge-tree"] ->
           {"", 128}
 
         {"git", ["merge" | _]} ->
@@ -269,7 +269,7 @@ defmodule Workflow.CheckoutTest do
           {"t1\n", 0}
 
         # No enforced list in these checkouts.
-        {"git", ["show" | _]} ->
+        {"git", [show | _]} when show in ["show", "merge-tree"] ->
           {"", 128}
 
         {"git", ["merge" | _]} ->
