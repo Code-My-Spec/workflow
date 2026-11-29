@@ -33,6 +33,8 @@ defmodule Workflow.Parts do
       brief:
         "You write one test for the next #{word} of this #{noun} that has no test yet, " <>
           "with the text \"<id>: #{word} N\" in the test's name, and commit it with git. " <>
+          "Where the #{word} names a scenario, tag the test with it too, on the line above: " <>
+          "`@tag criterion: \"<scenario id>\"`. " <>
           "It must fail against the code as it stands. If the code already does what the " <>
           "#{word} asks, keep the honest test, commit it, and call `decide` with pass and " <>
           "why: never weaken or twist a test to make it fail.\n\n" <>
@@ -203,8 +205,10 @@ defmodule Workflow.Parts do
     do: Workflow.Checkout.promote(root, snapshot, work["id"])
 
   def observe(key, word, %{"id" => id} = work, snapshot) do
-    %{named: named(work, id, word), id: id}
-    |> Map.merge(committed(work, id, word, snapshot))
+    ids = scenarios(work)
+
+    %{named: named(work, id, word, ids), id: id}
+    |> Map.merge(committed(work, id, word, ids, snapshot))
     |> Map.put(key, work[Atom.to_string(key)])
   end
 
@@ -238,29 +242,45 @@ defmodule Workflow.Parts do
   end
 
   # No git: a part's tests are read straight off the tree that is checked out.
-  defp named(%{"root" => root} = work, id, word) do
+  defp named(%{"root" => root} = work, id, word, ids) do
     dir = root |> Path.join(work["project"] || ".") |> Path.join("test")
 
     dir
     |> Path.join("**/*")
     |> Path.wildcard()
     |> Enum.filter(&File.regular?/1)
-    |> Enum.flat_map(&parts_in(&1, id, word))
+    |> Enum.flat_map(&numbers(File.read!(&1), id, word, ids))
     |> Enum.uniq()
     |> Enum.sort()
   end
 
-  defp parts_in(file, id, word), do: numbers(File.read!(file), id, word)
+  # A part's test names it by number ("<id>: criterion 2") or, a story's
+  # scenario, by its id (`@tag criterion: "<scenario id>"`), which is what its
+  # enforcement reads.
+  defp numbers(text, id, word, ids) do
+    numbered =
+      ~r/#{Regex.escape(id)}: #{word} (\d+)/
+      |> Regex.scan(text)
+      |> Enum.map(fn [_, n] -> String.to_integer(n) end)
 
-  defp numbers(text, id, word) do
-    ~r/#{Regex.escape(id)}: #{word} (\d+)/
-    |> Regex.scan(text)
-    |> Enum.map(fn [_, n] -> String.to_integer(n) end)
+    tagged =
+      for {"" <> scenario, n} <- Enum.with_index(ids, 1),
+          text =~ ~s(criterion: "#{scenario}"),
+          do: n
+
+    numbered ++ tagged
   end
+
+  # The story's scenario ids, in its criteria's order; none for a work with no rules.
+  defp scenarios(%{"rules" => rules}) when is_list(rules),
+    do:
+      for(%{} = rule <- rules, %{} = scenario <- List.wrap(rule["scenarios"]), do: scenario["id"])
+
+  defp scenarios(_work), do: []
 
   # The parts whose test a commit on the branch since it was cut from main added,
   # whichever turn made it; none when that cannot be read, and nothing with no main branch.
-  defp committed(%{"root" => root} = work, id, word, %{main: main}) when is_binary(main) do
+  defp committed(%{"root" => root} = work, id, word, ids, %{main: main}) when is_binary(main) do
     test = Path.join(work["project"] || ".", "test")
     args = ["log", "-p", "--no-merges", "--format=", "#{main}..HEAD", "--", test]
 
@@ -273,11 +293,11 @@ defmodule Workflow.Parts do
         |> Enum.filter(&String.starts_with?(&1, "+"))
         |> Enum.join("\n")
 
-      %{committed: added |> numbers(id, word) |> Enum.uniq()}
+      %{committed: added |> numbers(id, word, ids) |> Enum.uniq()}
     else
       _unread -> %{committed: []}
     end
   end
 
-  defp committed(_work, _id, _word, _snapshot), do: %{}
+  defp committed(_work, _id, _word, _ids, _snapshot), do: %{}
 end

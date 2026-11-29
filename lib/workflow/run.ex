@@ -197,29 +197,51 @@ defmodule Workflow.Run do
          do: Logger.warning("[Workflow #{id}] #{kind} file not committed: #{inspect(why)}")
   end
 
-  @enforced ".code_my_spec/journeys/ENFORCED"
+  # A journey is enforced from its hand-in, and a story's scenarios with it: the
+  # server signs a line for each, which joins the checkout's list (the journeys'
+  # folder's ENFORCED, or the stories') and lands with the work. No server, or
+  # one too old to sign, leaves the list as it is.
+  defp enforced(%{"kind" => "journey", "id" => id, "root" => root}),
+    do: enforced(root, id, ".code_my_spec/journeys/ENFORCED", [%{"journey" => id}])
 
-  # A journey is enforced from its hand-in: the server signs its line, which
-  # joins the checkout's list and lands with the journey. No server, or one too
-  # old to sign, leaves the list as it is.
-  defp enforced(%{"kind" => "journey", "id" => id, "root" => root}) do
-    lines =
-      case File.read(Path.join(root, @enforced)) do
+  defp enforced(%{"kind" => "story", "id" => id, "root" => root, "rules" => rules})
+       when is_list(rules) do
+    scenarios =
+      for %{} = rule <- rules,
+          %{"id" => "" <> scenario} <- List.wrap(rule["scenarios"]),
+          do: %{"criterion" => scenario}
+
+    enforced(root, id, ".code_my_spec/stories/ENFORCED", scenarios)
+  end
+
+  defp enforced(_story_or_issue), do: []
+
+  defp enforced(_root, _id, _list, []), do: []
+
+  defp enforced(root, id, list, asks) do
+    kept =
+      case File.read(Path.join(root, list)) do
         {:ok, file} -> String.split(file, "\n", trim: true)
         _none -> []
       end
 
-    case Workflow.Server.call("enforce", %{"journey" => id}) do
-      {:ok, %{"line" => line}} ->
-        [{@enforced, Enum.map_join(Enum.sort(Enum.uniq([line | lines])), &(&1 <> "\n"))}]
+    signed =
+      for ask <- asks do
+        case Workflow.Server.call("enforce", ask) do
+          {:ok, %{"line" => line}} ->
+            line
 
-      other ->
-        Logger.warning("[Workflow #{id}] not put on the enforced list: #{inspect(other)}")
-        []
+          other ->
+            Logger.warning("[Workflow #{id}] not put on the enforced list: #{inspect(other)}")
+            nil
+        end
+      end
+
+    case Enum.reject(signed, &is_nil/1) do
+      [] -> []
+      lines -> [{list, Enum.map_join(Enum.sort(Enum.uniq(lines ++ kept)), &(&1 <> "\n"))}]
     end
   end
-
-  defp enforced(_story_or_issue), do: []
 
   # The checkout's own facts, and whatever more the template reads.
   defp snapshot(template, %{"id" => id, "root" => root} = work) do

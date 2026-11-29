@@ -54,6 +54,20 @@ defmodule Workflow.MetCountsEarlierCommitTest do
              Workflow.Story.status(%{name: "specify"}, snapshot(dir, true, 1, 1))
   end
 
+  test "a test tagged with a scenario's id is that criterion's test, whatever its name",
+       %{tmp_dir: dir} do
+    repo(dir)
+
+    File.write!(
+      Path.join([dir, "test", "s1_test.exs"]),
+      "@tag criterion: \"bbbb2222\"\ntest \"does b\" do\nend\n"
+    )
+
+    rules = [%{"rule" => "r", "scenarios" => [%{"id" => "aaaa1111"}, %{"id" => "bbbb2222"}]}]
+    work = %{"id" => "s1", "root" => dir, "rules" => rules}
+    assert %{named: [2]} = Workflow.Story.observe(work, %{head: "t", results: %{}})
+  end
+
   test "met-counts-an-earlier-test-commit: criterion 2 - a criterion called met with no committed test on the branch is sent back",
        %{tmp_dir: dir} do
     repo(dir)

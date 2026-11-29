@@ -949,20 +949,17 @@ defmodule Workflow.Checkout do
     end)
   end
 
-  @enforced ".code_my_spec/journeys/ENFORCED"
+  @enforced [".code_my_spec/journeys/ENFORCED", ".code_my_spec/stories/ENFORCED"]
 
-  # The list of enforced journeys only grows. A list with a line gone still
+  # The lists of enforced journeys and criteria only grow. A list with a line gone still
   # checks, each line being signed by itself, so only here is it caught: a work
   # that takes a journey off the main copy's list, or the list away, does not land.
   defp keeps_enforced(main_copy, commit) do
     slugs = fn rev ->
-      case git(main_copy, ["show", "#{rev}:#{@enforced}"]) do
-        {:ok, file} ->
-          for line <- String.split(file, "\n", trim: true), do: hd(String.split(line))
-
-        _none ->
-          []
-      end
+      for list <- @enforced,
+          {:ok, file} <- [git(main_copy, ["show", "#{rev}:#{list}"])],
+          line <- String.split(file, "\n", trim: true),
+          do: hd(String.split(line))
     end
 
     # What the merge would leave, not the work's own copy: a work that never
@@ -981,7 +978,7 @@ defmodule Workflow.Checkout do
         %{
           "status" => "refused",
           "note" =>
-            "#{@enforced} no longer lists #{Enum.join(gone, ", ")}. Only the server writes " <>
+            "#{Enum.join(@enforced, " or ")} no longer lists #{Enum.join(gone, ", ")}. Only the server writes " <>
               "its lines: put the main copy's lines back beside your own, and commit."
         }
     end
