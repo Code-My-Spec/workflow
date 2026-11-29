@@ -940,7 +940,8 @@ defmodule Workflow.Checkout do
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
-      with :ok <- follow(main_copy, remote, branch) do
+      with :ok <- follow(main_copy, remote, branch),
+           :ok <- current(root, main_copy, commit) do
         land(main_copy, commit, remote, branch, before, id)
       end
     end)
@@ -958,6 +959,26 @@ defmodule Workflow.Checkout do
       conflicted("The main copy does not merge #{remote} #{branch}: #{why}")
     else
       _taken_or_none -> :ok
+    end
+  end
+
+  # Seen live: two works certified on a main copy behind its remote landed, and
+  # the merge, which nothing had compiled, did not build. A work that lacks the
+  # main copy's commits takes them here, so its tree changes and certify runs on
+  # the merge before it lands. One that conflicts is left to `land/6` to say so.
+  defp current(root, main_copy, commit) do
+    {:ok, main} = git(main_copy, ~w(rev-parse HEAD))
+
+    with {:error, _behind} <- git(root, ["merge-base", "--is-ancestor", main, commit]),
+         {:ok, _merged} <- git(root, ["merge", "--no-edit", main]) do
+      %{"status" => "behind", "note" => "The main copy moved: merged it in, to certify again."}
+    else
+      {:ok, _has_main} ->
+        :ok
+
+      {:error, _conflict} ->
+        git(root, ~w(merge --abort))
+        :ok
     end
   end
 

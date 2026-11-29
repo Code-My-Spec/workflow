@@ -157,6 +157,8 @@ defmodule Workflow.Parts do
   defp status!(%{name: "promote"}, snapshot, _word, _key, _noun) do
     case found(snapshot, "promote") do
       %{"status" => "promoted"} -> :done
+      # It took the main copy's new commits: promote again once the merge is certified.
+      %{"status" => "behind"} -> %{}
       %{"status" => "refused", "note" => note} -> {:to, "work", %{note: note}}
       %{"status" => "conflicted", "note" => note} -> {:to, "work", %{note: note, stop: true}}
       nil -> %{}

@@ -60,6 +60,12 @@ defmodule Workflow.MainCopyFollowsRemoteTest do
     git(other, ["push", "origin", "HEAD:dev"])
     ours = commit(work, "ours.txt", "ours\n", "the work")
 
+    # The merge with their commit is certified before it lands: the first promote
+    # only takes it into the work, and lands nothing.
+    assert %{"status" => "behind"} = Checkout.promote(work, %{main_copy: main})
+    assert git(work, ["merge-base", "--is-ancestor", theirs, "HEAD"]) == ""
+    refute git(remote, ["rev-parse", "dev"]) == git(work, ["rev-parse", "HEAD"])
+
     promoted = Checkout.promote(work, %{main_copy: main})
 
     assert %{"status" => "promoted"} = promoted

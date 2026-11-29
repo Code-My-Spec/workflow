@@ -1106,6 +1106,9 @@ defmodule Workflow.ManagerTest do
         {"git", ["branch" | _]} ->
           {"", 0}
 
+        {"git", ["merge-base" | _]} ->
+          {"", 0}
+
         {"git", ["merge" | _]} ->
           {"", 0}
 
