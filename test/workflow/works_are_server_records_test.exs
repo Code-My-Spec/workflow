@@ -149,6 +149,18 @@ defmodule Workflow.WorksAreServerRecordsTest do
     end
   end
 
+  # The top of the queue, the first unclaimed record, is the puller's.
+  defp answer("pull", _payload, records) do
+    case Enum.find(Map.values(records), &is_nil(&1["claimed_by"])) do
+      nil ->
+        {{:error, %{"reason" => "none"}}, records}
+
+      record ->
+        record = %{record | "claimed_by" => "loop-p1"}
+        {{:ok, %{"work" => record}}, Map.put(records, record["id"], record)}
+    end
+  end
+
   defp answer("claimed", _payload, records) do
     works =
       for {_id, %{"claimed_by" => "loop-p1", "status" => status} = record} <- records,
@@ -212,7 +224,7 @@ defmodule Workflow.WorksAreServerRecordsTest do
     stop(main)
   end
 
-  test "works-are-server-records: criterion 1 - a work handed in to the loop's manager is made a record on the server first, and the loop claims it",
+  test "works-are-server-records: criterion 1 - a work handed in to the loop's manager is made a record on the server's queue first, and the loop pulls it",
        %{main: main} do
     test = self()
     server = server([])
@@ -235,15 +247,15 @@ defmodule Workflow.WorksAreServerRecordsTest do
                  %{}
                )
 
-      assert said =~ "i1: on"
+      assert said =~ "i1: queued on the server"
       assert_receive {:fix_turn, _work}, 10_000
     end)
 
-    # Made on the server, with what it works on, then claimed: in that order.
+    # Made on the server, with what it works on, then pulled: in that order.
     assert_received {:server, "hand_in", %{"id" => "i1", "kind" => "issue"} = handed}
     assert handed["subject"]["text"] == "The widget is broken. Fix it."
     refute Map.has_key?(handed["subject"], "repo")
-    assert_received {:server, "claim", %{"work" => "i1"}}
+    assert_received {:server, "pull", %{}}
 
     assert %{"i1" => %{"claimed_by" => "loop-p1", "step" => "fix", "status" => "running"}} =
              records(server)

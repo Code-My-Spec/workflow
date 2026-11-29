@@ -74,11 +74,9 @@ defmodule Workflow.Run do
   @spec cancel(map()) :: :ok
   def cancel(%{"repo" => repo, "kind" => kind, "id" => id} = work) do
     Checkout.cancel(repo, id)
-    # One still in the queue or waiting for a slot never starts, and one waiting
-    # is reported stopped here: unfly reports only a work in flight. Seen live: a
-    # restart re-took stopped works the server still had running.
-    dequeue(id)
-
+    # One waiting for a slot never starts, and is reported stopped here: unfly
+    # reports only a work in flight. Seen live: a restart re-took stopped works
+    # the server still had running.
     if File.rm(Path.join(slot_dir(), "#{id}.json")) == :ok,
       do: Workflow.Report.queued(work, "stopped")
 
@@ -1009,11 +1007,6 @@ defmodule Workflow.Run do
       [node()]
     )
 
-    # A work queued after one stopped stays held, for a person to decide: it is
-    # reported so.
-    with {"stopped", _step} <- ended,
-         do: for(w <- queued_works(), id in List.wrap(w["after"]), do: Workflow.Report.queued(w))
-
     release(id)
     next_in_slot()
   end
@@ -1029,14 +1022,14 @@ defmodule Workflow.Run do
   Whether a slot is free on the machine, under the cap its projects share
   (`Workflow.Machine`, from the manager's `"cap"`, default 3); always, with no manager.
   """
-  @spec slot?() :: boolean()
-  def slot? do
-    case Workflow.Manager.configured() do
-      nil ->
+  @spec slot?(pos_integer() | nil) :: boolean()
+  def slot?(cap \\ nil) do
+    case {cap, Workflow.Manager.configured()} do
+      {nil, nil} ->
         true
 
-      manager ->
-        {flying, cap} = Workflow.Machine.in_flight(manager["cap"] || 3)
+      {cap, manager} ->
+        {flying, cap} = Workflow.Machine.in_flight(cap || manager["cap"] || 3)
         flying < cap
     end
   end
@@ -1063,19 +1056,20 @@ defmodule Workflow.Run do
 
   @doc """
   Fills a free slot, if there is one: a parked work waiting for a slot
-  (`wait_for_slot/1`) goes first, since it is already under way; else the top
-  of this project's queue (`enqueue/1`), when it is the machine's next. Called
-  whenever a slot may have freed, and now and then by the served loop, so a
-  slot freed by another project's work is taken by this one's queue too.
+  (`wait_for_slot/1`) goes first, since it is already under way; else the next
+  work of the project's queue, which the server keeps, is pulled. Called
+  whenever a slot may have freed, and now and then by the served loop, so an
+  entry anyone adds to the queue is taken as soon as a slot is free.
   """
   @spec next_in_slot() :: :ok
   def next_in_slot do
     :global.trans(
       {{__MODULE__, :slot}, self()},
       fn ->
-        case slot?() && Enum.sort_by(read_works(slot_dir()), & &1["waiting_since"]) do
-          [first | _] -> resumed(first)
-          _none -> next_queued()
+        case Enum.sort_by(read_works(slot_dir()), & &1["waiting_since"]) do
+          # The cap it was kept at, where the manager that kept it named one.
+          [first | _] -> slot?(first["cap"]) && resumed(first)
+          [] -> next_queued()
         end
       end,
       [node()]
@@ -1091,7 +1085,7 @@ defmodule Workflow.Run do
   end
 
   defp go_on(kept) do
-    {event, work} = kept |> Map.delete("waiting_since") |> Map.pop("event")
+    {event, work} = kept |> Map.drop(["waiting_since", "cap"]) |> Map.pop("event")
     work = with_agents(work)
 
     if event,
@@ -1104,26 +1098,15 @@ defmodule Workflow.Run do
     if agents, do: Map.put(work, "agents", agents), else: work
   end
 
-  # The top of this project's queue starts, as the queue is ordered now, when a
-  # slot is free under the cap it was handed in at, and no other project on the
-  # machine has a work queued longer: across projects, the first handed in goes
-  # first. It is kept in flight before it is started, so the slot is taken at once.
-  # A work held on works not landed yet (`waits_on/1`) is passed over, keeping
-  # its place.
+  # The queue is the server's: with a slot free, the loop asks for its next work
+  # and is given the top entry that is not held and whose `after` have all
+  # landed, or none. It is kept in flight before it is started, so the slot is
+  # taken at once. The loop keeps no queue of its own (John, 2026-11-29).
   defp next_queued do
-    with own = queued_works(),
-         [top | _] = eligible <- Enum.reject(own, &held?/1),
-         cap = top["cap"] || (Workflow.Manager.configured() || %{})["cap"] || 3,
-         {flying, cap} when flying < cap <- Workflow.Machine.in_flight(cap),
-         since = longest(eligible),
-         true <-
-           Enum.all?(
-             Workflow.Machine.others(),
-             &((longest(Enum.reject(queued_works(&1), fn work -> held?(work) end)) || since + 1) >
-                 since)
-           ) do
-      write_queue(Enum.reject(own, &(&1["id"] == top["id"])))
-      work = top |> Map.drop(["handed_in_at", "cap"]) |> with_agents()
+    with true <- slot?(),
+         {:ok, %{"work" => %{"id" => id} = record}} <- Workflow.Server.call("pull", %{}) do
+      Logger.info("[Workflow #{id}] pulled from the queue")
+      work = Workflow.Works.work(record)
       fly(work)
 
       Task.start(fn ->
@@ -1132,111 +1115,6 @@ defmodule Workflow.Run do
       end)
     end
   end
-
-  # When the longest-queued work of a queue was handed in, nil for none.
-  defp longest(queue), do: queue |> Enum.map(& &1["handed_in_at"]) |> Enum.min(fn -> nil end)
-
-  @doc """
-  The ids of the works `work` was handed in after (its `"after"`) that have
-  not landed in its repository. While there is one, the work is held: queued,
-  holding no slot, and passed over by `next_in_slot/0`.
-  """
-  @spec waits_on(map()) :: [String.t()]
-  def waits_on(work) do
-    for id <- List.wrap(work["after"]),
-        not Enum.any?(kinds(), &Checkout.landed?(work["repo"], &1, id)),
-        do: id
-  end
-
-  @doc "Whether `work` is held on works not landed yet (`waits_on/1`)."
-  @spec held?(map()) :: boolean()
-  def held?(work), do: waits_on(work) != []
-
-  @doc """
-  Those of `ids` stopped, for good by the manager or given up on by the loop: a
-  work waiting on one is never started on its own; a person decides.
-  """
-  @spec stopped_of(String.t() | nil, [String.t()]) :: [String.t()]
-  def stopped_of(repo, ids) when is_binary(repo),
-    do: Enum.filter(ids, &(Checkout.cancelled?(repo, &1) or is_map(Checkout.stopped(repo, &1))))
-
-  def stopped_of(_repo, _ids), do: []
-
-  @doc """
-  Queues a work handed in with no slot free: kept, as it was handed in (its
-  text and criteria), at the end of this project's queue (the works directory's
-  `queue/queue.json`), reported as queued, and started by `next_in_slot/0` once
-  a slot frees and it is the queue's top.
-  """
-  @spec enqueue(map()) :: :ok
-  def enqueue(%{"id" => id} = work) do
-    queued = work |> keyless() |> Map.put("handed_in_at", System.os_time(:nanosecond))
-
-    :global.trans(
-      {{__MODULE__, :slot}, self()},
-      fn -> write_queue(Enum.reject(queued_works(), &(&1["id"] == id)) ++ [queued]) end,
-      [node()]
-    )
-
-    Workflow.Report.queued(work)
-    # A slot freed while it was being kept is not missed.
-    next_in_slot()
-  end
-
-  @doc """
-  Reorders this project's queue: the works `ids` names first, in that order,
-  then the rest as they were. The loop takes the queue in this order from the
-  next free slot on, and never sorts it itself.
-  """
-  @spec reorder([String.t()]) :: :ok
-  def reorder(ids) when is_list(ids) do
-    :global.trans(
-      {{__MODULE__, :slot}, self()},
-      fn ->
-        {named, rest} = Enum.split_with(queued_works(), &(&1["id"] in ids))
-        named = Enum.sort_by(named, fn work -> Enum.find_index(ids, &(&1 == work["id"])) end)
-        write_queue(named ++ rest)
-      end,
-      [node()]
-    )
-
-    next_in_slot()
-  end
-
-  @doc "Takes the work `id` out of this project's queue, where it is in it."
-  @spec dequeue(String.t()) :: :ok
-  def dequeue(id) do
-    :global.trans(
-      {{__MODULE__, :slot}, self()},
-      fn ->
-        case queued_works() do
-          [] -> :ok
-          queue -> write_queue(Enum.reject(queue, &(&1["id"] == id)))
-        end
-      end,
-      [node()]
-    )
-
-    :ok
-  end
-
-  @doc "The queue of the project whose works are kept in `dir`, in its order."
-  @spec queued_works(String.t()) :: [map()]
-  def queued_works(dir \\ works_dir()) do
-    with {:ok, json} <- File.read(queue_file(dir)),
-         {:ok, queue} when is_list(queue) <- Jason.decode(json) do
-      Enum.filter(queue, &is_map/1)
-    else
-      _none -> []
-    end
-  end
-
-  defp write_queue(queue) do
-    File.mkdir_p!(Path.dirname(queue_file(works_dir())))
-    File.write!(queue_file(works_dir()), Jason.encode!(queue))
-  end
-
-  defp queue_file(dir), do: Path.join([dir, "queue", "queue.json"])
 
   @doc """
   Queues `work` behind the work its `"behind"` names: kept under the works

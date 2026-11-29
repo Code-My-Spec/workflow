@@ -1,7 +1,8 @@
 defmodule Workflow.Works do
   @moduledoc """
   A work is a record on the server (`notes/works_contract.md`): made at hand-in,
-  claimed by the loop that runs it, updated by every report (`Workflow.Report`
+  at the back of the project's queue, which the server keeps; pulled by a loop
+  with a slot free (`Workflow.Run.next_in_slot/0`), updated by every report (`Workflow.Report`
   carries its `work_status`), and read back at the loop's first join, so a loop
   restart loses nothing. All on the line to the server (`Workflow.Server.call/3`).
 
@@ -24,17 +25,24 @@ defmodule Workflow.Works do
   @down [:no_server, :not_joined, :not_connected]
 
   @doc """
-  Has the server make the record of `work` as it is handed in, and claims it
-  (a held work handed in again claims the record it has):
-  `{:ok, work}` to run, the work as the record says it; `:local` with no line
-  to a server, or one not up; `{:error, why}` when either is refused, and nothing is run.
+  Has the server make the record of `work` as it is handed in, queued behind
+  the project's others and waiting on its `"after"`: `:queued`, for a loop to
+  pull. A held work handed in again claims the record it has: `{:ok, work}` to
+  run, as the record says it. `:local` with no line to a server, or one not
+  up; `{:error, why}` when it is refused, and nothing is run.
   """
-  @spec hand_in(map()) :: {:ok, map()} | :local | {:error, term()}
+  @spec hand_in(map()) :: :queued | {:ok, map()} | :local | {:error, term()}
   def hand_in(%{"kind" => kind, "id" => id} = work) do
-    record = %{"kind" => kind, "id" => id, "workflow" => kind, "subject" => subject(work)}
+    record = %{
+      "kind" => kind,
+      "id" => id,
+      "workflow" => kind,
+      "subject" => subject(work),
+      "after" => List.wrap(work["after"])
+    }
 
     case Workflow.Server.call("hand_in", record) do
-      {:ok, %{"work" => %{"id" => ^id} = made}} -> claim(made)
+      {:ok, %{"work" => %{"id" => ^id}}} -> :queued
       {:error, down} when down in @down -> :local
       other -> resumed(id, other)
     end
@@ -103,9 +111,26 @@ defmodule Workflow.Works do
   defp run(%{"behind" => "" <> _} = work), do: Run.queue(work)
   defp run(work), do: if(Run.slot?(), do: Run.start(work), else: Run.wait_for_slot(work))
 
-  # The work a record says, run here with the manager's repository, project and
-  # agents, and the agent's turn on the step the record shows given back.
-  defp work(%{"kind" => kind, "id" => id} = record) do
+  @doc """
+  The work a record says, run here with the manager's repository, project and
+  agents, and the agent's turn on the step the record shows given back. An
+  entry made on the server's queue with no hand-in has no subject: it is read
+  from its `"content"`, its domain object's file, with its `"instructions"`.
+  """
+  @spec work(map()) :: map()
+  def work(%{"subject" => subject, "content" => "" <> content} = record)
+      when subject in [nil, %{}] do
+    # shortcut: read as the file says, with none of a hand-in's checks (ids,
+    # open questions); run it through the manager's hand-in when that bites.
+    read = Workflow.StoryFile.read(content)
+
+    read
+    |> Map.put("criteria", Workflow.StoryFile.criteria(read))
+    |> Map.merge(Map.take(record, ["instructions"]))
+    |> then(&work(Map.merge(record, %{"subject" => &1, "content" => nil})))
+  end
+
+  def work(%{"kind" => kind, "id" => id} = record) do
     here =
       (Workflow.Manager.configured() || %{})
       |> Map.take(["repo", "project", "agents"])

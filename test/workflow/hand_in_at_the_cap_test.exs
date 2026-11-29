@@ -90,7 +90,7 @@ defmodule Workflow.HandInAtTheCapTest do
 
     # Queued: its file is in the works directory, waiting for a slot; it is not
     # in flight, has no copy, and no agent is at it.
-    assert [%{"id" => "i3"}] = Workflow.Run.queued_works()
+    assert File.exists?(Path.join([Workflow.Run.works_dir(), "slot", "i3.json"]))
     refute File.exists?(Path.join(Workflow.Run.works_dir(), "i3.json"))
     refute File.dir?(Workflow.Checkout.root(repo, "i3"))
     refute_receive {:agent, _step, "i3"}, 200

@@ -82,11 +82,10 @@ defmodule Workflow.Report do
   end
 
   @doc """
-  Hands the report of `work`, queued with no slot free (`Workflow.Run.enqueue/1`),
+  Hands the report of `work`, waiting for a slot (`Workflow.Run.wait_for_slot/1`),
   to the loop's line to the server, where there is one: status "queued", on no
-  step yet, holding no slot, with `waiting_on` the ids of the works it is held on
-  (`Workflow.Run.waits_on/1`), and a note where one of those is stopped. With
-  `status` "stopped", the same report for a work stopped before it started.
+  step, holding no slot. With `status` "stopped", the same report for a work
+  stopped while it waited.
   """
   @spec queued(map(), String.t()) :: :ok
   def queued(%{"id" => id} = work, status \\ "queued") do
@@ -104,22 +103,13 @@ defmodule Workflow.Report do
         "commit" => nil,
         "at" => Checkout.now(),
         "machine" => machine(),
-        "note" => held_note(work),
-        "waiting_on" => Workflow.Run.waits_on(work)
+        "note" => nil
       }
 
       for line <- lines, do: send(line, {:report, report})
     end
 
     :ok
-  end
-
-  # A work held on one stopped is waiting on a stopped work, for a person to decide.
-  defp held_note(work) do
-    case Workflow.Run.stopped_of(work["repo"], Workflow.Run.waits_on(work)) do
-      [] -> nil
-      ids -> "waiting on a stopped work: #{Enum.join(ids, ", ")}; a person decides"
-    end
   end
 
   @doc "The report of the work `id` checked out at `root`, or nil where no work was kept there."

@@ -98,7 +98,7 @@ defmodule Workflow.TheCapBelongsToTheMachineTest do
     refute_receive {:agent, _step, ^id}, 200
   end
 
-  test "the-cap-belongs-to-the-machine: criteria 1 and 2, two projects on one machine with a cap of 2 never run more than 2 works between them, and a freed slot takes the other's waiting work",
+  test "the-cap-belongs-to-the-machine: criteria 1 and 2, two projects on one machine with a cap of 2 never run more than 2 works between them, and a freed slot takes a waiting work",
        %{tmp_dir: dir} do
     a = project(dir, "a", 2)
     b = project(dir, "b", 2)
@@ -111,18 +111,18 @@ defmodule Workflow.TheCapBelongsToTheMachineTest do
     queued(b, "b2", 2)
     queued(a, "a2", 2)
 
-    # Criterion 2: a's work ends, and b's waiting work takes the freed slot.
+    # Criterion 2: a's work ends, and a waiting work takes the freed slot: the
+    # project that sees it free first, with no order kept between projects.
     as(a)
     assert {:ok, _said} = a.stop.(%{"id" => "a1", "kind" => "issue"}, %{})
     refute File.exists?(Path.join(a.works, "a1.json"))
-    refute_receive {:agent, _step, "a2"}, 200
+    assert_receive {:agent, "fix", "a2"}, 15_000
 
+    # The slot is taken again: the machine is full once more, and b's still waits.
+    queued(a, "a3", 2)
     as(b)
     Workflow.Run.next_in_slot()
-    assert_receive {:agent, "fix", "b2"}, 15_000
-
-    # The slot is taken again: the machine is full once more.
-    queued(a, "a3", 2)
+    refute_receive {:agent, _step, "b2"}, 200
   end
 
   test "the-cap-belongs-to-the-machine: criterion 3, a machine running one project keeps its configured cap",

@@ -361,7 +361,7 @@ defmodule Workflow.Manager do
   # What a work is handed in with: the old text and criteria (a journey's stages),
   # or a story's own shape.
   # `workflow` is the older name for `journey`, still taken (Workflow.StoryFile.as_journey/1).
-  # `after` names the works it waits on, by id (see `Workflow.Run.waits_on/1`).
+  # `after` names the works it waits on, by id: the server's queue holds it for them.
   @handed_in ~w(kind id text criteria stages title journey workflow story_id story rules questions
                 skills after)
 
@@ -434,7 +434,7 @@ defmodule Workflow.Manager do
                 {:ok, said}
 
               {:queued, work} ->
-                with {:ok, work} <- recorded(work) do
+                with {:ok, {_how, work}} <- recorded(work) do
                   Run.queue(work)
 
                   {:ok,
@@ -451,8 +451,8 @@ defmodule Workflow.Manager do
                     {:ok, said}
 
                   note ->
-                    with {:ok, work} <- recorded(work),
-                         {:ok, said} <- slotted(work, manager) do
+                    with {:ok, handed} <- recorded(work),
+                         {:ok, said} <- slotted(handed, manager) do
                       {:ok, said <> note}
                     else
                       {:refused, said} -> {:ok, said}
@@ -464,46 +464,27 @@ defmodule Workflow.Manager do
     )
   end
 
-  # Started in a free slot of the machine's cap, its slots shared by every project
-  # it runs (`Workflow.Machine`); a parked work, waiting on a person or on ci,
-  # holds none. With none free, or works queued on the machine already, it is
-  # queued, and started on its own when a slot frees (`Workflow.Run.enqueue/1`).
-  # One handed in after works that have not all landed is held in the queue,
-  # holding no slot, and started on its own once they have.
-  defp slotted(work, manager) do
+  # Queued on the server, the loop pulls it when it has a slot free and it is the
+  # queue's top; one a held record gave back, or with no server, is run here.
+  defp slotted({:queued, work}, _manager) do
+    Run.next_in_slot()
+
+    {:ok,
+     "#{work["id"]}: queued on the server. The loop starts it when it has a slot free, it is " <>
+       "the top of the queue, and every work it waits on has landed."}
+  end
+
+  defp slotted({:run, work}, manager) do
     {flying, cap} = Workflow.Machine.in_flight(manager["cap"] || 3)
 
-    queued =
-      Enum.any?(
-        [Run.works_dir() | Workflow.Machine.others()],
-        &(Run.queued_works(&1) |> Enum.reject(fn queued -> Run.held?(queued) end) != [])
-      )
+    if flying < cap do
+      started(work)
+    else
+      Run.wait_for_slot(Map.put(work, "cap", cap))
 
-    waits = Run.waits_on(work)
-
-    cond do
-      waits != [] ->
-        Run.enqueue(Map.put(work, "cap", manager["cap"] || 3))
-
-        stopped =
-          case Run.stopped_of(work["repo"], waits) do
-            [] -> ""
-            ids -> " It is waiting on a stopped work (#{Enum.join(ids, ", ")}): a person decides."
-          end
-
-        {:ok,
-         "#{work["id"]}: queued, held: it waits on #{Enum.join(waits, ", ")}, not landed yet. " <>
-           "It holds no slot, and starts on its own once they have landed." <> stopped}
-
-      flying < cap and not queued ->
-        started(work)
-
-      true ->
-        Run.enqueue(Map.put(work, "cap", manager["cap"] || 3))
-
-        {:ok,
-         "#{work["id"]}: queued: #{flying} works are in flight, at the cap of #{cap}. It starts " <>
-           "on its own when a slot frees and it is at the top of the queue."}
+      {:ok,
+       "#{work["id"]}: queued: #{flying} works are in flight, at the cap of #{cap}. It starts " <>
+         "on its own when a slot frees."}
     end
   end
 
@@ -931,14 +912,18 @@ defmodule Workflow.Manager do
   end
 
   # With a line to a server, the work is a record the server makes at hand-in,
-  # and the loop runs the record it claims (`Workflow.Works.hand_in/1`).
+  # on its queue (`Workflow.Works.hand_in/1`): `{:queued, work}`, or `{:run, work}`
+  # with no server or for a held record claimed again.
   defp recorded(work) do
     case Workflow.Works.hand_in(work) do
+      :queued ->
+        {:ok, {:queued, work}}
+
       :local ->
-        {:ok, work}
+        {:ok, {:run, work}}
 
       {:ok, claimed} ->
-        {:ok, Map.merge(work, claimed)}
+        {:ok, {:run, Map.merge(work, claimed)}}
 
       {:error, why} ->
         {:refused,
