@@ -2076,35 +2076,4 @@ defmodule Workflow.RunTest do
     assert_received {"git", ["worktree", "remove", ^checkout_dir]}
     assert_received {"git", ["branch", "-D", "issue/i1"]}
   end
-
-  test "loop-waits-on-evidence: criterion 4 - a flaky ci ends the work and starts one issue per flaky test, naming the test and tree",
-       %{tmp_dir: dir} do
-    {work, file} = at_ci(dir)
-    test = self()
-
-    Application.put_env(:workflow, :agents_run, fn _step, w ->
-      if String.starts_with?(w["id"], "flaky-"), do: send(test, {:flaky, w})
-      {%{"status" => "pass"}, nil}
-    end)
-
-    payload = %{
-      "verdict" => "flaky",
-      "tree" => "abcdef1234567",
-      "commit" => "c1",
-      "failing" => [],
-      "flaky" => ["test/a_test.exs:12"]
-    }
-
-    capture_log(fn ->
-      assert Workflow.Run.event("i1", "ci", payload) == :ok
-      settled()
-    end)
-
-    assert_receive {:flaky, %{"id" => "flaky-a-test-exs-12-abcdef1", "text" => text}}, 2_000
-    assert text =~ "test/a_test.exs:12"
-    assert text =~ "abcdef1234567"
-    assert text =~ "failed and passed"
-    assert Workflow.Run.step(work) == nil
-    refute File.exists?(file)
-  end
 end

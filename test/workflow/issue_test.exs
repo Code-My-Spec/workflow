@@ -47,7 +47,6 @@ defmodule Workflow.IssueTest do
     promoted = Map.put(passed, "promote", %{"status" => "promoted"})
     assert %{name: "ci", actor: :external} = current(0, promoted)
     assert current(0, Map.put(promoted, "ci", %{"verdict" => "green"})) == nil
-    assert current(0, Map.put(promoted, "ci", %{"verdict" => "flaky"})) == nil
   end
 
   test "loop-waits-on-evidence: criterion 5 - ci red sends it back to the coder at fix with the failing tests" do

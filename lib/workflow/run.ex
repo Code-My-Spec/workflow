@@ -352,8 +352,7 @@ defmodule Workflow.Run do
   as any step's result is, and runs the work on from there in the background:
   an external step (`actor: :external`) is done once its event is recorded. The
   one way in for an event pushed on the server's channel or POSTed to
-  `/works/:id/events`. A `ci` event whose verdict is flaky also hands in an
-  issue for each flaky test. Answers `:ok`, or `:none` with no copy for `id`.
+  `/works/:id/events`. Answers `:ok`, or `:none` with no copy for `id`.
   """
   @spec event(String.t(), String.t(), term()) :: :ok | :none
   def event(id, name, payload) do
@@ -364,7 +363,6 @@ defmodule Workflow.Run do
       work ->
         payload = if is_map(payload), do: payload, else: %{}
         record_event(work["root"], id, name, payload)
-        if name == "ci" and payload["verdict"] == "flaky", do: flaky(work, payload)
 
         # A parked work resumes into a free slot, else as soon as one frees:
         # the loop's own call, with nothing waited on from the server (John,
@@ -408,36 +406,6 @@ defmodule Workflow.Run do
     else
       _none -> nil
     end
-  end
-
-  # One issue handed in per flaky test, named by the test and the tree.
-  defp flaky(work, payload) do
-    tree = to_string(payload["tree"])
-
-    for test <- List.wrap(payload["flaky"]), repo = work["repo"] || work["root"] do
-      %{
-        "kind" => "issue",
-        "id" => "flaky-#{short(test)}-#{String.slice(tree, 0, 7)}",
-        "text" =>
-          "The test #{test} is flaky: on the tree #{tree} it failed and passed. " <>
-            "Make it pass every time.",
-        "repo" => repo
-      }
-      |> Map.merge(Map.take(work, ["project", "agents", "agent"]))
-      |> start()
-    end
-  end
-
-  # A test's name, short and plain enough for an id: its file's name where it has one.
-  defp short(test) do
-    test
-    |> to_string()
-    |> Path.basename()
-    |> String.downcase()
-    |> String.replace(~r/[^a-z0-9]+/, "-")
-    |> String.trim("-")
-    |> String.slice(0, 40)
-    |> String.trim("-")
   end
 
   @doc """
