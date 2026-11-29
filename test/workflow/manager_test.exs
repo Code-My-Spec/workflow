@@ -1106,6 +1106,10 @@ defmodule Workflow.ManagerTest do
         {"git", ["branch" | _]} ->
           {"", 0}
 
+        # No enforced list in these checkouts.
+        {"git", ["show" | _]} ->
+          {"", 128}
+
         {"git", ["merge" | _]} ->
           {"", 0}
 
@@ -1221,7 +1225,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     # Its promote is the system's, run after decide answers.
-    assert_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
+    assert_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
 
     # Its landing tells the manager in the background.
     assert_received {:told, "journey j1: " <> _}

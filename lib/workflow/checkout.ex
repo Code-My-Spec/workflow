@@ -925,12 +925,10 @@ defmodule Workflow.Checkout do
 
   @doc """
   Merges the checkout's commit into the main copy, as one merge commit; the
-  "pushed" said for it names the landing work, `id`. `trailers` end the merge
-  commit's message: a record in the main copy's history that no later commit
-  can take back (a journey's `Journey-Enforced: <id>`).
+  "pushed" said for it names the landing work, `id`.
   """
-  @spec promote(String.t(), map(), String.t() | nil, [String.t()]) :: map()
-  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ []) do
+  @spec promote(String.t(), map(), String.t() | nil) :: map()
+  def promote(root, %{main_copy: main_copy}, id \\ nil) do
     # The commit, not the branch: a detached checkout has no branch to name.
     {:ok, commit} = git(root, ~w(rev-parse HEAD))
 
@@ -942,10 +940,43 @@ defmodule Workflow.Checkout do
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
-      with :ok <- follow(main_copy, remote, branch) do
-        land(main_copy, commit, remote, branch, before, id, trailers)
+      with :ok <- follow(main_copy, remote, branch),
+           :ok <- keeps_enforced(main_copy, commit) do
+        land(main_copy, commit, remote, branch, before, id)
       end
     end)
+  end
+
+  @enforced ".code_my_spec/journeys/ENFORCED"
+
+  # The server's signed list of enforced journeys only grows. An older list is
+  # still validly signed, so only here can one be told from the newest: a work
+  # that takes a journey off the main copy's list, or the list away, does not land.
+  defp keeps_enforced(main_copy, commit) do
+    slugs = fn rev ->
+      case git(main_copy, ["show", "#{rev}:#{@enforced}"]) do
+        {:ok, file} ->
+          file
+          |> String.split("\n", trim: true)
+          |> Enum.reject(&String.starts_with?(&1, "signed "))
+
+        _none ->
+          []
+      end
+    end
+
+    case slugs.("HEAD") -- slugs.(commit) do
+      [] ->
+        :ok
+
+      gone ->
+        %{
+          "status" => "refused",
+          "note" =>
+            "#{@enforced} no longer lists #{Enum.join(gone, ", ")}. Only the server writes " <>
+              "that file: restore it from the main copy's branch, and commit."
+        }
+    end
   end
 
   # Takes the remote branch's new commits into the main copy before a work
@@ -972,13 +1003,8 @@ defmodule Workflow.Checkout do
     %{"status" => "conflicted", "note" => note}
   end
 
-  defp land(main_copy, commit, remote, branch, before, id, trailers) do
-    message =
-      if trailers == [],
-        do: ["--no-edit"],
-        else: ["-m", "Merge #{id}\n\n" <> Enum.join(trailers, "\n")]
-
-    case git(main_copy, ["merge", "--no-ff"] ++ message ++ [commit]) do
+  defp land(main_copy, commit, remote, branch, before, id) do
+    case git(main_copy, ["merge", "--no-ff", "--no-edit", commit]) do
       {:ok, _merged} ->
         {:ok, landed} = git(main_copy, ~w(rev-parse HEAD))
 

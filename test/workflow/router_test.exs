@@ -21,20 +21,51 @@ defmodule Workflow.RouterTest do
       send(test, {command, args})
 
       case {command, args} do
-        {"git", ["worktree", "add" | _]} -> {"", 0}
-        {"git", ["rev-parse", "HEAD^{tree}"]} -> {"t0\n", 0}
-        {"git", ["worktree" | _]} -> {"worktree /main copy\nHEAD abc\n", 0}
-        {"git", ["rev-parse", "--abbrev-ref", "HEAD"]} -> {"trunk\n", 0}
-        {"git", ["rev-list" | _]} -> {"0\n", 0}
-        {"git", ["status" | _]} -> {"", 0}
-        {"git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]} -> {dir <> "\n", 0}
-        {"git", ["rev-parse", "HEAD"]} -> {"c0\n", 0}
-        {"git", ["merge" | _]} -> {"", 0}
-        {"git", ["remote" | _]} -> {"", 0}
-        {"git", ["push" | _]} -> {"", 0}
-        {"git", ["log" | _]} -> {"", 0}
-        {"just", _args} -> {"", 0}
-        {"mix", _args} -> {"", 0}
+        {"git", ["worktree", "add" | _]} ->
+          {"", 0}
+
+        {"git", ["rev-parse", "HEAD^{tree}"]} ->
+          {"t0\n", 0}
+
+        {"git", ["worktree" | _]} ->
+          {"worktree /main copy\nHEAD abc\n", 0}
+
+        {"git", ["rev-parse", "--abbrev-ref", "HEAD"]} ->
+          {"trunk\n", 0}
+
+        {"git", ["rev-list" | _]} ->
+          {"0\n", 0}
+
+        {"git", ["status" | _]} ->
+          {"", 0}
+
+        {"git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]} ->
+          {dir <> "\n", 0}
+
+        {"git", ["rev-parse", "HEAD"]} ->
+          {"c0\n", 0}
+
+        # No enforced list in these checkouts.
+        {"git", ["show" | _]} ->
+          {"", 128}
+
+        {"git", ["merge" | _]} ->
+          {"", 0}
+
+        {"git", ["remote" | _]} ->
+          {"", 0}
+
+        {"git", ["push" | _]} ->
+          {"", 0}
+
+        {"git", ["log" | _]} ->
+          {"", 0}
+
+        {"just", _args} ->
+          {"", 0}
+
+        {"mix", _args} ->
+          {"", 0}
       end
     end)
 

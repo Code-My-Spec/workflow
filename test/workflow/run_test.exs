@@ -87,6 +87,10 @@ defmodule Workflow.RunTest do
         {"git", ["rev-parse", "HEAD"]} ->
           {"c#{commits}\n", 0}
 
+        # No enforced list in these checkouts.
+        {"git", ["show" | _]} ->
+          {"", 128}
+
         {"git", ["merge" | _]} ->
           {"", 0}
 
@@ -560,6 +564,7 @@ defmodule Workflow.RunTest do
           pid != self(),
           Process.info(pid, :registered_name) == {:registered_name, []},
           do: Process.exit(pid, :kill)
+
       ref = Process.monitor(certifying)
       Process.exit(certifying, :kill)
       assert_receive {:DOWN, ^ref, :process, _pid, :killed}, 2_000
@@ -1243,7 +1248,7 @@ defmodule Workflow.RunTest do
     ci_in(dir)
     assert Workflow.Run.step(Map.merge(work, %{"review" => "pass", "demo" => "approve"})) == nil
 
-    assert_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
+    assert_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
   end
 
   # A journey whose review passed, with `just` answered by `demo` where it answers (nil: as before).
@@ -1506,7 +1511,7 @@ defmodule Workflow.RunTest do
     work = approved_then_moved(dir, "lib/main_only.ex\n", "workflow/lib/journey.ex\n")
 
     assert %{head: "t2"} = Workflow.Run.look(work)
-    assert_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
+    assert_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
   end
 
   test "approval-survives-a-merge-of-main: criterion 2 - a file of the work itself changed since the approval asks the owner again",
@@ -1518,7 +1523,7 @@ defmodule Workflow.RunTest do
         "workflow/lib/journey.ex\n"
       )
 
-    refute_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
+    refute_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
     assert %{step: "approve", head: "t2"} = Workflow.Run.look(work)
   end
 
@@ -2039,14 +2044,14 @@ defmodule Workflow.RunTest do
     work = journey(dir) |> Map.put("review", "pass")
     in_flight(works_dir(dir), work)
     assert %{name: "approve", actor: :owner} = Workflow.Run.step(work)
-    refute_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
+    refute_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
 
     capture_log(fn ->
       assert post_event("i1", "approve", %{}).status == 202
       settled()
     end)
 
-    assert_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
+    assert_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
     assert %{name: "ci", actor: :external} = Workflow.Run.step(work)
   end
 

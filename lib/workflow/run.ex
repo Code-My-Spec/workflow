@@ -186,14 +186,40 @@ defmodule Workflow.Run do
   # A story or journey is kept in the repository, committed as the work's first
   # commit, so it merges with the code that meets it. An issue gets no file.
   defp story_file(%{"kind" => kind, "id" => id, "root" => root} = work) do
-    if path = Workflow.StoryFile.path(work, root) do
-      message = "#{kind} #{id}: the #{kind} as handed in"
+    story =
+      if path = Workflow.StoryFile.path(work, root),
+        do: [{path, Workflow.StoryFile.yaml(work)}],
+        else: []
 
-      with {:error, why} <-
-             Checkout.commit_files(root, [{path, Workflow.StoryFile.yaml(work)}], message),
-           do: Logger.warning("[Workflow #{id}] #{path} not committed: #{inspect(why)}")
+    with [_ | _] = files <- story ++ enforced(work),
+         {:error, why} <-
+           Checkout.commit_files(root, files, "#{kind} #{id}: the #{kind} as handed in"),
+         do: Logger.warning("[Workflow #{id}] #{kind} file not committed: #{inspect(why)}")
+  end
+
+  @enforced ".code_my_spec/journeys/ENFORCED"
+
+  # A journey is enforced from its hand-in: the server signs the checkout's list
+  # with this journey on it, and the list lands with the journey. No server, or
+  # one too old to sign, leaves the list as it is.
+  defp enforced(%{"kind" => "journey", "id" => id, "root" => root}) do
+    file =
+      case File.read(Path.join(root, @enforced)) do
+        {:ok, file} -> file
+        _none -> nil
+      end
+
+    case Workflow.Server.call("enforce", %{"journey" => id, "file" => file}) do
+      {:ok, %{"file" => signed}} ->
+        [{@enforced, signed}]
+
+      other ->
+        Logger.warning("[Workflow #{id}] not put on the enforced list: #{inspect(other)}")
+        []
     end
   end
+
+  defp enforced(_story_or_issue), do: []
 
   # The checkout's own facts, and whatever more the template reads.
   defp snapshot(template, %{"id" => id, "root" => root} = work) do
