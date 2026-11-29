@@ -1338,6 +1338,41 @@ defmodule Workflow.RunTest do
              )
   end
 
+  test "a demo rejected by an approve event sends the journey back to the coder with the note",
+       %{tmp_dir: dir} do
+    work = journey(dir)
+    test = self()
+    works = Path.join(dir, "works")
+    File.mkdir_p!(works)
+    File.write!(Path.join(works, "i1.json"), Jason.encode!(work))
+    Application.put_env(:workflow, :works_dir, works)
+
+    Application.put_env(:workflow, :agents_run, fn step, _work ->
+      send(test, {:turn, step.name, step.note})
+      {%{}, nil}
+    end)
+
+    on_exit(fn ->
+      Application.delete_env(:workflow, :works_dir)
+      Application.delete_env(:workflow, :agents_run)
+    end)
+
+    assert %{name: "approve"} = Workflow.Run.step(Map.put(work, "review", "pass"))
+
+    capture_log(fn ->
+      assert Workflow.Run.event("i1", "approve", %{
+               "status" => "reject",
+               "note" => "missed a step"
+             }) ==
+               :ok
+
+      settled()
+    end)
+
+    assert %{step: "work", note: note} = Workflow.Run.look(Map.put(work, "review", "pass"))
+    assert note =~ "missed a step"
+  end
+
   test "rejection-reaches-the-coder: criterion 1 - a rejection then a certify failure at the same tree gives the coder both",
        %{tmp_dir: dir} do
     work = journey(dir)
