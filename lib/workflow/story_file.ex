@@ -38,7 +38,7 @@ defmodule Workflow.StoryFile do
       # Built from its file recorded in the main copy: that file is the work's already.
       work["recorded"] == true -> nil
       not Enum.any?(["text", "criteria", "stages" | @shape], &Map.has_key?(work, &1)) -> nil
-      true -> located(work, root)
+      true -> found(paths(work) -- [in_project(work, ".code_my_spec/journeys", work["id"])], root)
     end
   end
 
@@ -64,9 +64,11 @@ defmodule Workflow.StoryFile do
   exists, else `stories/<id>.yml` (an older project's, or where none exists yet).
   """
   @spec located(map(), String.t() | nil) :: String.t()
-  def located(work, root) do
-    paths = paths(work)
+  def located(work, root), do: found(paths(work), root)
 
+  # Seen live: a journey handed in whole was written over the app's own
+  # `.code_my_spec/journeys/<slug>.yml`, which the loop reads but never writes.
+  defp found(paths, root) do
     Enum.find(paths, &(is_binary(root) and File.exists?(Path.join(root, &1)))) ||
       List.last(paths)
   end
