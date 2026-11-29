@@ -84,6 +84,11 @@ defmodule Workflow.Journey do
   def perform("demo", %{"root" => root} = work, _snapshot),
     do: Workflow.Checkout.demo(root, work["project"], work["id"])
 
+  # Promote comes only after the owner approved the demo: the landing merge
+  # says so, in history, where the approval stays with what it approved.
+  def perform("promote", %{"root" => root, "id" => id}, snapshot),
+    do: Workflow.Checkout.promote(root, snapshot, id, ["Demo-Approved: #{id}"])
+
   def perform(name, work, snapshot), do: Parts.perform(name, work, snapshot)
 
   @impl true

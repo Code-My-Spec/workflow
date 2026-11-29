@@ -925,10 +925,12 @@ defmodule Workflow.Checkout do
 
   @doc """
   Merges the checkout's commit into the main copy, as one merge commit; the
-  "pushed" said for it names the landing work, `id`.
+  "pushed" said for it names the landing work, `id`. `trailers` end the merge
+  commit's message: a record in the main copy's history that no later commit
+  can take back (a journey's `Demo-Approved: <id>`).
   """
-  @spec promote(String.t(), map(), String.t() | nil) :: map()
-  def promote(root, %{main_copy: main_copy}, id \\ nil) do
+  @spec promote(String.t(), map(), String.t() | nil, [String.t()]) :: map()
+  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ []) do
     # The commit, not the branch: a detached checkout has no branch to name.
     {:ok, commit} = git(root, ~w(rev-parse HEAD))
 
@@ -942,7 +944,7 @@ defmodule Workflow.Checkout do
 
       with :ok <- follow(main_copy, remote, branch),
            :ok <- keeps_enforced(main_copy, commit) do
-        land(main_copy, commit, remote, branch, before, id)
+        land(main_copy, commit, remote, branch, before, id, trailers)
       end
     end)
   end
@@ -1009,8 +1011,13 @@ defmodule Workflow.Checkout do
     %{"status" => "conflicted", "note" => note}
   end
 
-  defp land(main_copy, commit, remote, branch, before, id) do
-    case git(main_copy, ["merge", "--no-ff", "--no-edit", commit]) do
+  defp land(main_copy, commit, remote, branch, before, id, trailers) do
+    message =
+      if trailers == [],
+        do: ["--no-edit"],
+        else: ["-m", "Merge #{id}\n\n" <> Enum.join(trailers, "\n")]
+
+    case git(main_copy, ["merge", "--no-ff"] ++ message ++ [commit]) do
       {:ok, _merged} ->
         {:ok, landed} = git(main_copy, ~w(rev-parse HEAD))
 

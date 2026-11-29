@@ -1225,7 +1225,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     # Its promote is the system's, run after decide answers.
-    assert_received {"git", ["merge", "--no-ff", "--no-edit", "c1"]}
+    assert_received {"git", ["merge", "--no-ff", "-m", "Merge " <> _, "c1"]}
 
     # Its landing tells the manager in the background.
     assert_received {:told, "journey j1: " <> _}
