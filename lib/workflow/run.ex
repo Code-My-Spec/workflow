@@ -370,9 +370,16 @@ defmodule Workflow.Run do
         # server that gives the slot (`Workflow.Server.resumes?/0`) is waited
         # on: its `"resume"` push runs it on (`server_resumed/1`).
         cond do
-          work["parked"] && Workflow.Server.resumes?() -> hold(Map.put(work, "event", name))
-          work["parked"] && not slot?() -> wait_for_slot(Map.put(work, "event", name))
-          true -> Task.start(fn -> watch(%{name: name, actor: :system, note: nil}, work) end)
+          # Seen live: a work its event finished (a green ci) was held for a
+          # resume the server never gives a work it has as done.
+          work["parked"] && Workflow.Server.resumes?() && not match?(%{done: true}, look(work)) ->
+            hold(Map.put(work, "event", name))
+
+          work["parked"] && not slot?() ->
+            wait_for_slot(Map.put(work, "event", name))
+
+          true ->
+            Task.start(fn -> watch(%{name: name, actor: :system, note: nil}, work) end)
         end
 
         :ok

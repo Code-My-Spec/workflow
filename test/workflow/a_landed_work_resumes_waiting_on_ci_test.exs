@@ -210,11 +210,14 @@ defmodule Workflow.ALandedWorkResumesWaitingOnCiTest do
     joined_with(%{"resume" => true})
     assert Workflow.Server.resumes?()
 
-    # Answered with a slot free: held, not run on, until the server says.
+    # Answered with a slot free and work still to do: held, not run on, until
+    # the server says.
     capture_log(fn ->
-      assert Workflow.Run.event("i1", "ci", %{"verdict" => "green"}) == :ok
+      assert Workflow.Run.event("i1", "ci", %{"verdict" => "red", "failing" => ["a test"]}) == :ok
       Workflow.Settled.idle()
     end)
+
+    refute_received {:agent, _step, _note}
 
     held = Path.join([Path.dirname(file), "resume", "i1.json"])
     assert File.exists?(file), "the held work is no longer in flight"
@@ -223,7 +226,7 @@ defmodule Workflow.ALandedWorkResumesWaitingOnCiTest do
     # A resume for a work not held (one already run on) is nothing.
     assert Workflow.Run.server_resumed("other") == :none
 
-    # The server's resume push runs it on: done, not re-landed.
+    # The server's resume push runs it on: the coder gets the failure.
     capture_log(fn ->
       {:ok, _socket} =
         Workflow.Server.handle_message("loop:p1", "resume", %{"work" => %{"id" => "i1"}}, nil)
@@ -231,8 +234,23 @@ defmodule Workflow.ALandedWorkResumesWaitingOnCiTest do
       Workflow.Settled.idle()
     end)
 
-    refute File.exists?(file)
     refute File.exists?(held)
+    assert_received {:agent, "fix", _note}
+    assert git(main, ~w(rev-parse HEAD)) == landed_at
+  end
+
+  test "a green ci event finishes a parked work at once: the server gives no resume to a work it has as done",
+       %{main: main, work: work, in_flight: file} do
+    landed_at = land(work, main, file)
+    joined_with(%{"resume" => true})
+
+    capture_log(fn ->
+      assert Workflow.Run.event("i1", "ci", %{"verdict" => "green"}) == :ok
+      Workflow.Settled.idle()
+    end)
+
+    refute File.exists?(Path.join([Path.dirname(file), "resume", "i1.json"]))
+    refute File.exists?(file)
     assert %{done: true} = Workflow.Run.look(work)
     refute_received {:agent, _step, _note}
     assert git(main, ~w(rev-parse HEAD)) == landed_at

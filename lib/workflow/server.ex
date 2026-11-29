@@ -377,6 +377,10 @@ defmodule Workflow.Server do
   # failure is, and the next retry after that is the header again.
   @impl Slipstream
   def handle_disconnect(reason, socket) do
+    # Seen live: the line dropped every couple of minutes with nothing to say why.
+    if Process.whereis(__MODULE__) == self(),
+      do: Logger.warning("[Workflow.Server] disconnected: #{inspect(reason, limit: 20)}")
+
     form = if refused?(reason) and socket.assigns[:form] != :query, do: :query, else: :header
     dial = dial(socket.assigns.server, form)
     config = %{socket.channel_config | uri: URI.parse(dial[:uri]), headers: dial[:headers]}
