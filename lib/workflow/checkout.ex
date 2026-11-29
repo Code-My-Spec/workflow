@@ -88,6 +88,7 @@ defmodule Workflow.Checkout do
     if File.exists?(mark), do: unmake(repo, root, branch)
     File.mkdir_p!(Path.dirname(mark))
     File.write!(mark, "")
+    unless at, do: catch_up(repo)
     add = ["worktree", "add", "-b", branch, root | List.wrap(at)]
 
     # A branch left by a cut cut short (`a branch named ... already exists`): made afresh.
@@ -997,6 +998,23 @@ defmodule Workflow.Checkout do
     else
       _taken_or_none -> :ok
     end
+  end
+
+  # Seen live: a fix pushed to the remote for what stopped every new copy's
+  # setup never reached a new copy, the main copy following its remote only at a
+  # landing. A copy is cut from the main copy caught up; one that does not merge
+  # is left as it is, for the next landing to report.
+  defp catch_up(main_copy) do
+    push = Application.get_env(:workflow, :push, %{})
+    remote = push["remote"] || "origin"
+
+    :global.trans({{__MODULE__, main_copy}, self()}, fn ->
+      with {:ok, _url} <- git(main_copy, ["remote", "get-url", remote]),
+           {:ok, _fetched} <- remote_git(main_copy, ["remote", "update", remote]),
+           {:error, _why} <-
+             git(main_copy, ["merge", "--no-edit", "#{remote}/#{push["branch"] || "dev"}"]),
+           do: git(main_copy, ~w(merge --abort))
+    end)
   end
 
   defp conflicted(why) do
