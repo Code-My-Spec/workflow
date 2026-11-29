@@ -42,6 +42,7 @@ defmodule Workflow.Messages do
   def say(to, from, text) do
     keep(%{to: to, from: from, text: text})
     recipient = recipient(to)
+    text = if from == "workflow", do: trimmed(text), else: text
 
     try do
       recipient |> deliver_to(to, text) |> answered(recipient, to, from, text)
@@ -97,6 +98,25 @@ defmodule Workflow.Messages do
   @spec inbox(String.t()) :: String.t()
   def inbox(name),
     do: Path.join([Path.dirname(Workflow.Run.works_dir()), "inbox", "#{name}.jsonl"])
+
+  @notice_head 1_500
+  @notice_tail 2_500
+
+  # A loop notice can carry a recipe's whole output: one was 112 KB, ~50k
+  # tokens, kept in the manager's history from then on. Its head says what
+  # stopped, its tail says why and what to do; the inbox keeps all of it.
+  @doc false
+  def trimmed(text) do
+    length = String.length(text)
+
+    if length <= @notice_head + @notice_tail do
+      text
+    else
+      String.slice(text, 0, @notice_head) <>
+        "\n[#{length - @notice_head - @notice_tail} characters cut]\n" <>
+        String.slice(text, -@notice_tail, @notice_tail)
+    end
+  end
 
   defp keep(%{to: to} = message) do
     path = inbox(to)
