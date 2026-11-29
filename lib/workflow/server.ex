@@ -248,7 +248,7 @@ defmodule Workflow.Server do
         {:noreply, assign(socket, :last_push, event)}
 
       {:error, why} ->
-        Logger.warning("[Workflow.Server] #{event} not sent: #{inspect(why)}")
+        Logger.warning("[Workflow.Server] #{event} not sent to #{host(socket)}: #{inspect(why)}")
         {:noreply, socket}
     end
   end
@@ -277,7 +277,10 @@ defmodule Workflow.Server do
         {:noreply, assign(socket, :last_push, "report")}
 
       {:error, why} ->
-        Logger.warning("[Workflow.Server] report on #{report["work"]} not sent: #{inspect(why)}")
+        Logger.warning(
+          "[Workflow.Server] report on #{report["work"]} not sent to #{host(socket)}: #{inspect(why)}"
+        )
+
         {:noreply, kept(socket, report)}
     end
   end
@@ -334,7 +337,7 @@ defmodule Workflow.Server do
 
   @impl Slipstream
   def handle_join(topic, reply, socket) do
-    Logger.info("[Workflow.Server] joined #{topic}")
+    Logger.info("[Workflow.Server] joined #{topic} on #{host(socket)}")
 
     # `"server"`'s line: whether its server gives an answered parked work its
     # slot by `"resume"`. Absent, as from an older server, the loop does.
@@ -386,6 +389,10 @@ defmodule Workflow.Server do
     config = %{socket.channel_config | uri: URI.parse(dial[:uri]), headers: dial[:headers]}
     reconnect(%{assign(socket, :form, form) | channel_config: config})
   end
+
+  # Which line a log line is about: four lines logged alike read as one dropping.
+  defp host(%{assigns: %{server: %{"url" => url}}}), do: URI.parse(url).host
+  defp host(_socket), do: "?"
 
   defp refused?({:error, {:upgrade_failure, %{status_code: 403}}}), do: true
   defp refused?(_reason), do: false
