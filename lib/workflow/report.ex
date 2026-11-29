@@ -143,9 +143,7 @@ defmodule Workflow.Report do
         "step" => turn(id) || seen.step,
         "status" => status,
         "parked" => parked,
-        # Seen live: a work waiting on ci was reported running, so the server
-        # never saw it parked and never pushed the "resume" its event then
-        # waited on.
+        # A work waiting on ci holds no slot, as one waiting on a person.
         "work_status" => if(parked, do: "parked", else: work_status(status)),
         "commit" => Checkout.commit(root),
         "at" => Checkout.now(),

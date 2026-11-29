@@ -73,35 +73,14 @@ defmodule Workflow.Works do
   end
 
   @doc """
-  Each work held here for a resume the server has already given goes on: asked
-  at each join after the first, since a "resume" pushed while the line was down
-  is never sent twice.
-  """
-  @spec resume_held() :: :ok
-  def resume_held do
-    with {:ok, %{"works" => records}} when is_list(records) <-
-           Workflow.Server.call("claimed", %{}),
-         do:
-           for(%{"id" => "" <> id, "status" => "running"} <- records, do: Run.server_resumed(id))
-
-    :ok
-  end
-
-  @doc """
   Every work this loop has claimed and the server still holds open, run on from
   the step its record shows; one the loop already keeps (in flight or queued)
-  is left to it, but for one held for a resume the server has already given,
-  which goes on. Asked once, at the line's first join.
+  is left to it. Asked once, at the line's first join.
   """
   @spec recover() :: :ok
   def recover do
     case Workflow.Server.call("claimed", %{}) do
       {:ok, %{"works" => records}} when is_list(records) ->
-        # Seen live: two works sat held for three hours, the server showing them
-        # running. Its "resume" push went out as the loop restarted and is never
-        # sent twice, so a work the server has running that is held here goes on.
-        for %{"id" => "" <> id, "status" => "running"} <- records, do: Run.server_resumed(id)
-
         kept = MapSet.new(Run.story_works(), & &1["id"])
 
         for %{"id" => "" <> id, "status" => status} = record <- records,
