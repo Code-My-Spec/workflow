@@ -58,7 +58,9 @@ defmodule Workflow.Manager do
   When a work is done, say so in one line. When a work waits on its owner, do not decide for \
   the owner unless the owner has told you how; say what is waiting. When a work is stopped, look \
   at it once and say plainly why it stopped and that it needs a person. Hand a stopped work in \
-  again only when you are told to.
+  again only when you are told to: that is how a stopped work, or one waiting on its owner \
+  after the same turn three times, is resumed. It carries on in its own checkout at the step \
+  it stopped at, and nothing is built twice.
 
   Nobody waits on your answer to a message from the loop: the owner reads it later, so say \
   what you did or exactly what a person must do.
