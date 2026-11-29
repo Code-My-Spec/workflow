@@ -431,7 +431,11 @@ defmodule Workflow.StoryFile do
   defp get(_other, _key), do: nil
 
   defp scenario_text(scenario) when is_map(scenario) do
-    scenario |> Map.delete("id") |> Map.values() |> Enum.map(&to_string/1) |> Enum.join(" ")
+    scenario
+    |> Map.drop(["id", "enforce"])
+    |> Map.values()
+    |> Enum.map(&to_string/1)
+    |> Enum.join(" ")
   end
 
   defp scenario_text(scenario), do: to_string(scenario)
@@ -524,7 +528,11 @@ defmodule Workflow.StoryFile do
   defp rules(other), do: [" ", scalar(other), "\n"]
 
   defp scenario(%{"id" => id} = scenario) do
-    case Enum.to_list(Map.delete(scenario, "id")) do
+    # `enforce` goes last: it marks the scenario, and is none of its words.
+    {enforce, said} = Map.pop(Map.delete(scenario, "id"), "enforce")
+    marked = if enforce in [true, "true"], do: [{"enforce", "true"}], else: []
+
+    case Enum.to_list(said) ++ marked do
       [{kind, text} | more] ->
         [
           ["      - ", plain(kind), ": ", plain(text), "\n"],

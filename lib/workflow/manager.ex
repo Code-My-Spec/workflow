@@ -42,7 +42,10 @@ defmodule Workflow.Manager do
 
   Write a request up as rules and scenarios: a title, the journey it belongs to, the story \
   (who wants what, and why), and its business rules, each with a happy or failing scenario \
-  under it. Each scenario becomes a criterion. Record anything unsettled as questions; never \
+  under it. Each scenario becomes a criterion. Write few: a scenario no test can show, or one \
+  that says again what a journey's stage already checks, is left out. Mark a scenario \
+  `enforce: true` only where breaking it later would hurt (a secret shown, money lost, another \
+  customer's data, a journey's stage): none, for most stories. Record anything unsettled as questions; never \
   guess an answer. Hand in a story that still has open questions only when the person says to \
   go ahead anyway.
 
@@ -787,10 +790,16 @@ defmodule Workflow.Manager do
                 properties: %{
                   id: %{type: "string", description: "The scenario's id; generated when absent"},
                   happy: %{type: "string"},
-                  fails: %{type: "string"}
+                  fails: %{type: "string"},
+                  enforce: %{
+                    type: "boolean",
+                    description:
+                      "true: its test may never be removed or left failing once landed. " <>
+                        "Absent for nearly every scenario"
+                  }
                 },
                 minProperties: 1,
-                maxProperties: 2
+                maxProperties: 3
               }
             }
           },

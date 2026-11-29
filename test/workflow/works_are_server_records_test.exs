@@ -389,7 +389,7 @@ defmodule Workflow.WorksAreServerRecordsTest do
     stop(main)
   end
 
-  test "a story's scenarios are signed by the server at hand-in and join the checkout's enforced list in its first commit",
+  test "a story's scenarios marked enforce, and no others, are signed by the server at hand-in and join the checkout's enforced list in its first commit",
        %{main: main} do
     File.mkdir_p!(Path.join(main, ".code_my_spec/stories"))
     commit(main, ".code_my_spec/stories/ENFORCED", "old signed\n", "a list")
@@ -401,7 +401,16 @@ defmodule Workflow.WorksAreServerRecordsTest do
       "subject" => %{
         "title" => "Invite",
         "story" => "An owner invites a teammate.",
-        "rules" => [%{"rule" => "r", "scenarios" => [%{"id" => "sc2"}, %{"id" => "sc1"}]}]
+        "rules" => [
+          %{
+            "rule" => "r",
+            "scenarios" => [
+              %{"id" => "sc2", "happy" => "b", "enforce" => true},
+              %{"id" => "sc1", "happy" => "a", "enforce" => true},
+              %{"id" => "sc3", "happy" => "c"}
+            ]
+          }
+        ]
       }
     }
 
@@ -421,6 +430,7 @@ defmodule Workflow.WorksAreServerRecordsTest do
     end)
 
     assert_received {:server, "enforce", %{"criterion" => "sc1"}}
+    refute_received {:server, "enforce", %{"criterion" => "sc3"}}
     stop(main)
   end
 

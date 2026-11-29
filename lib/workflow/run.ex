@@ -195,7 +195,9 @@ defmodule Workflow.Run do
          do: Logger.warning("[Workflow #{id}] #{kind} file not committed: #{inspect(why)}")
   end
 
-  # A journey is enforced from its hand-in, and a story's scenarios with it: the
+  # A journey is enforced from its hand-in, and those of a story's scenarios
+  # marked `enforce: true` with it, none by default (John, 2026-11-29: enforcing
+  # every scenario is what killed velocity). The
   # server signs a line for each, which joins the checkout's list (the journeys'
   # folder's ENFORCED, or the stories') and lands with the work. No server, or
   # one too old to sign, leaves the list as it is.
@@ -206,7 +208,8 @@ defmodule Workflow.Run do
        when is_list(rules) do
     scenarios =
       for %{} = rule <- rules,
-          %{"id" => "" <> scenario} <- List.wrap(rule["scenarios"]),
+          %{"id" => "" <> scenario, "enforce" => enforce} <- List.wrap(rule["scenarios"]),
+          enforce in [true, "true"],
           do: %{"criterion" => scenario}
 
     enforced(root, id, ".code_my_spec/stories/ENFORCED", scenarios)
