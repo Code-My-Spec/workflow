@@ -84,6 +84,11 @@ defmodule Workflow.Journey do
   def perform("demo", %{"root" => root} = work, _snapshot),
     do: Workflow.Checkout.demo(root, work["project"], work["id"])
 
+  # A landed journey is enforced from then on: the app's checks read this
+  # trailer from history, where no agent can take it back.
+  def perform("promote", %{"root" => root, "id" => id}, snapshot),
+    do: Workflow.Checkout.promote(root, snapshot, id, ["Journey-Enforced: #{id}"])
+
   def perform(name, work, snapshot), do: Parts.perform(name, work, snapshot)
 
   @impl true
