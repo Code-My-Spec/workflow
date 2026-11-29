@@ -56,9 +56,6 @@ defmodule Workflow.RunTest do
         {"git", ["branch", "-D" | _]} ->
           {"", 0}
 
-        {"git", ["merge-base", "--is-ancestor" | _]} ->
-          {"", 0}
-
         {"git", ["rev-parse", "HEAD^{tree}"]} ->
           {"t#{commits}\n", 0}
 
@@ -563,7 +560,6 @@ defmodule Workflow.RunTest do
           pid != self(),
           Process.info(pid, :registered_name) == {:registered_name, []},
           do: Process.exit(pid, :kill)
-
       ref = Process.monitor(certifying)
       Process.exit(certifying, :kill)
       assert_receive {:DOWN, ^ref, :process, _pid, :killed}, 2_000

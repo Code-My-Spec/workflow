@@ -49,8 +49,6 @@ defmodule Workflow.Issue do
   def status(%{name: "promote"}, snapshot) do
     case found(snapshot, "promote") do
       %{"status" => "promoted"} -> :done
-      # It took the main copy's new commits: promote again once the merge is certified.
-      %{"status" => "behind"} -> %{}
       %{"status" => "refused", "note" => note} -> {:to, "fix", %{note: note}}
       %{"status" => "conflicted", "note" => note} -> {:to, "fix", %{note: note, stop: true}}
       nil -> %{}
