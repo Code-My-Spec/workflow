@@ -353,8 +353,12 @@ defmodule Workflow.Server do
 
     # The first join of `"server"`'s line after the loop starts: the works it has
     # claimed are read back from their records and run on (`Workflow.Works.recover/0`).
-    if !socket.assigns[:started] and Process.whereis(__MODULE__) == self(),
-      do: Task.start(&Workflow.Works.recover/0)
+    # A later join: only a work held for a resume already given goes on.
+    if Process.whereis(__MODULE__) == self() do
+      if socket.assigns[:started],
+        do: Task.start(&Workflow.Works.resume_held/0),
+        else: Task.start(&Workflow.Works.recover/0)
+    end
 
     {:ok, assign(socket, started: true, kept: [])}
   end

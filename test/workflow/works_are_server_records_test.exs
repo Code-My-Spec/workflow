@@ -319,7 +319,7 @@ defmodule Workflow.WorksAreServerRecordsTest do
     assert ["fix", "certify", "review", "promote", "ci"] = steps
 
     # The record shows where the work is now: landed, waiting on its ci event.
-    assert %{"i1" => %{"step" => "ci", "status" => "running"}} = records(server)
+    assert %{"i1" => %{"step" => "ci", "status" => "parked"}} = records(server)
 
     stop(main)
 
@@ -374,7 +374,7 @@ defmodule Workflow.WorksAreServerRecordsTest do
     stop(main)
   end
 
-  test "a work held for a resume the server already gave goes on at a restart; one still parked stays held",
+  test "a work held for a resume the server already gave goes on at a rejoin; one still parked stays held",
        %{main: main} do
     # No slot is free, so going on is seen as waiting for one.
     Application.put_env(:workflow, :manager, Map.put(Workflow.Manager.configured(), "cap", 0))
@@ -391,7 +391,8 @@ defmodule Workflow.WorksAreServerRecordsTest do
       record(%{"id" => "i2", "claimed_by" => "loop-p1", "status" => "parked"})
     ])
 
-    capture_log(fn -> assert Workflow.Works.recover() == :ok end)
+    # A join after the first asks the same of the held works alone.
+    capture_log(fn -> assert Workflow.Works.resume_held() == :ok end)
 
     assert Path.wildcard(Path.join(held, "*.json")) == [Path.join(held, "i2.json")]
     assert [slot] = Path.wildcard(Path.join([Workflow.Run.works_dir(), "slot", "*.json"]))

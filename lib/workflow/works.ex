@@ -73,6 +73,21 @@ defmodule Workflow.Works do
   end
 
   @doc """
+  Each work held here for a resume the server has already given goes on: asked
+  at each join after the first, since a "resume" pushed while the line was down
+  is never sent twice.
+  """
+  @spec resume_held() :: :ok
+  def resume_held do
+    with {:ok, %{"works" => records}} when is_list(records) <-
+           Workflow.Server.call("claimed", %{}),
+         do:
+           for(%{"id" => "" <> id, "status" => "running"} <- records, do: Run.server_resumed(id))
+
+    :ok
+  end
+
+  @doc """
   Every work this loop has claimed and the server still holds open, run on from
   the step its record shows; one the loop already keeps (in flight or queued)
   is left to it, but for one held for a resume the server has already given,

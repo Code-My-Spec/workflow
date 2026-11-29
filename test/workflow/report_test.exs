@@ -92,6 +92,18 @@ defmodule Workflow.ReportTest do
     assert report["machine"] != ""
   end
 
+  test "a work waiting on ci is reported parked, so the server gives its resume", %{main: main} do
+    issue(main)
+    stand_in()
+
+    Checkout.record(main, "i1", "certify", %{"status" => "passed"})
+    Checkout.record(main, "i1", "review", %{"status" => "pass"})
+    Checkout.record(main, "i1", "promote", %{"status" => "promoted", "commit" => "abc123"})
+
+    assert %{"step" => "ci", "parked" => true, "work_status" => "parked"} =
+             Workflow.Report.of(main, "i1")
+  end
+
   test "loop-reports-to-server: a landing report carries the landed commit and the evidence folder",
        %{main: main} do
     issue(main)
