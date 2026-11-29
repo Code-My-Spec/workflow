@@ -175,34 +175,7 @@ defmodule Workflow.CheckoutTest do
   end
 
   # The run folders at `tree`, oldest first.
-  defp run_dirs(dir, tree) do
-    tree_dir = analysis_dir(dir, tree)
-
-    case File.ls(tree_dir) do
-      {:ok, names} ->
-        names
-        |> Enum.filter(&(&1 =~ ~r/^\d+$/))
-        |> Enum.sort_by(&String.to_integer/1)
-        |> Enum.map(&Path.join(tree_dir, &1))
-
-      _none ->
-        []
-    end
-  end
-
-  defp sarif(text) do
-    Jason.encode!(%{
-      "version" => "2.1.0",
-      "runs" => [
-        %{
-          "tool" => %{"driver" => %{"name" => "compiler"}},
-          "results" => [%{"level" => "error", "message" => %{"text" => text}}]
-        }
-      ]
-    })
-  end
-
-  test "certify analyses the project with the recipe certify, in a run folder of its own",
+  test "certify analyses the project with the recipe certify, handed its folder at the tree",
        %{tmp_dir: dir} do
     fake(dir, "t1", 0)
 
@@ -210,17 +183,17 @@ defmodule Workflow.CheckoutTest do
              Checkout.certify("/root", %{main: "trunk"}, "proj", "i1")
 
     assert_received {:just, "certify", ^run, "/root/proj"}
-    assert run_dirs(dir, "t1") == [run]
+    assert run == Path.join(analysis_dir(dir, "t1"), "certify")
   end
 
-  test "test analyses the project with the recipe run, in a run folder of its own",
+  test "test analyses the project with the recipe run, handed its folder at the tree",
        %{tmp_dir: dir} do
     fake(dir, "t1", 0)
 
     assert %{"status" => "passed", "dir" => run} = Checkout.test("/root", "proj", "i1")
 
     assert_received {:just, "run", ^run, "/root/proj"}
-    assert run_dirs(dir, "t1") == [run]
+    assert run == Path.join(analysis_dir(dir, "t1"), "run")
   end
 
   test "just exiting non-zero with no SARIF error result fails the step with its output", %{
@@ -257,199 +230,28 @@ defmodule Workflow.CheckoutTest do
   end
 
   # A checkout at tree t1 whose `just` writes `text` as an error result into the folder it is handed.
-  defp failing(dir, text) do
-    test = self()
-
-    Application.put_env(:workflow, :cmd, fn command, args, opts ->
-      case {command, args} do
-        {"git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]} ->
-          {dir <> "\n", 0}
-
-        {"git", ["rev-parse", "HEAD^{tree}"]} ->
-          {"t1\n", 0}
-
-        # No story file changed in these checkouts.
-        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
-          {"", 0}
-
-        {"git", ["merge" | _]} ->
-          {"", 0}
-
-        {"just", [recipe, run]} ->
-          send(test, {:just, recipe, run, opts[:cd]})
-          File.write!(Path.join(run, "compiler.sarif"), sarif(text.()))
-          {"", 0}
-      end
-    end)
-
-    on_exit(fn -> Application.delete_env(:workflow, :cmd) end)
-  end
-
-  # Every `just` the stand-in was asked to run since last asked, as {recipe, run folder}, oldest first.
-  defp justs do
-    receive do
-      {:just, recipe, run, _cd} -> [{recipe, run} | justs()]
-    after
-      0 -> []
-    end
-  end
-
   # What the manager was told, once the loop's background telling has ended.
   defp told do
     idle()
     Workflow.Messages.unread("manager")
   end
 
-  test "evidence-runs: criterion 1 - a run writes its SARIF files and one meta.json into analysis/<tree>/<unix time>/, the folder just is handed",
+  test "a recipe's exit is its verdict, and what it printed is the note; the loop reads no file it left",
        %{tmp_dir: dir} do
-    failing(dir, fn -> "boom" end)
-    before = System.os_time(:second)
+    fake(dir, "t1", 1)
 
-    assert %{"status" => "failed", "note" => note, "dir" => run} =
+    assert %{"status" => "failed", "note" => "output", "dir" => run} =
              Checkout.certify("/root", %{main: "trunk"}, "proj", "i1")
 
-    assert note =~ "boom"
+    # An error result left in the folder changes nothing: exit 0 is passed, and it runs each time asked.
+    fake(dir, "t1", 0)
+    File.write!(Path.join(run, "compiler.sarif"), ~s({"runs":[{"results":[{"level":"error"}]}]}))
+
+    assert Checkout.certify("/root", %{main: "trunk"}, "proj", "i1") ==
+             %{"status" => "passed", "dir" => run}
+
     assert_received {:just, "certify", ^run, "/root/proj"}
-    assert Path.dirname(run) == analysis_dir(dir, "t1")
-    assert String.to_integer(Path.basename(run)) >= before
-    assert File.exists?(Path.join(run, "compiler.sarif"))
-
-    assert %{"recipe" => "certify", "at" => at, "took_ms" => took_ms, "exit" => 0} =
-             Workflow.Sarif.meta(run)
-
-    assert is_binary(at)
-    assert is_integer(took_ms)
-    # No meta.json for the tree as a whole: each run keeps its own.
-    refute File.exists?(Path.join(analysis_dir(dir, "t1"), "meta.json"))
-  end
-
-  test "evidence-runs: criterion 2 - two runs of a recipe at one tree leave two run folders, neither overwritten",
-       %{tmp_dir: dir} do
-    {:ok, count} = Agent.start_link(fn -> 0 end)
-    failing(dir, fn -> "failure #{Agent.get_and_update(count, &{&1 + 1, &1 + 1})}" end)
-
-    assert %{"dir" => first} = Checkout.test("/root", nil, "i1")
-    Checkout.afresh(dir, "i1")
-    assert %{"dir" => second} = Checkout.test("/root", nil, "i1")
-
-    assert first != second
-    assert [^first, ^second] = run_dirs(dir, "t1")
-    assert Path.join(first, "compiler.sarif") |> File.read!() =~ "failure 1"
-    assert Path.join(second, "compiler.sarif") |> File.read!() =~ "failure 2"
-    assert %{"recipe" => "run"} = Workflow.Sarif.meta(first)
-    assert %{"recipe" => "run"} = Workflow.Sarif.meta(second)
-  end
-
-  test "evidence-runs: criterion 3 - the verdict is read from the recipe's latest run folder",
-       %{tmp_dir: dir} do
-    Application.put_env(:workflow, :cmd, fn
-      "git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], _opts ->
-        {dir <> "\n", 0}
-
-      "git", ["rev-parse", "HEAD^{tree}"], _opts ->
-        {"t1\n", 0}
-
-      "just", _args, _opts ->
-        flunk("just ran for a recipe with a run at this tree")
-    end)
-
-    on_exit(fn -> Application.delete_env(:workflow, :cmd) end)
-
-    run = fn at, recipe, exit, text ->
-      folder = Path.join(analysis_dir(dir, "t1"), Integer.to_string(at))
-      File.mkdir_p!(folder)
-      if text, do: File.write!(Path.join(folder, "compiler.sarif"), sarif(text))
-
-      Workflow.Sarif.merge_meta(folder, %{
-        "recipe" => recipe,
-        "at" => "x",
-        "took_ms" => 1,
-        "exit" => exit
-      })
-
-      folder
-    end
-
-    run.(100, "certify", 1, "old failure")
-    latest = run.(200, "certify", 0, nil)
-    # A later run of another recipe is not certify's.
-    run.(300, "run", 1, "run's failure")
-
-    assert Checkout.analyse("/root", "proj", "certify") == %{
-             "status" => "passed",
-             "dir" => latest
-           }
-
-    failed = run.(400, "certify", 1, "new failure")
-
-    assert %{"status" => "failed", "note" => note, "dir" => ^failed} =
-             Checkout.analyse("/root", "proj", "certify")
-
-    assert note =~ "new failure"
-    refute note =~ "old failure"
-  end
-
-  test "evidence-runs: criterion 4 - a recipe already run at a tree is not run again: its latest run is read back",
-       %{tmp_dir: dir} do
-    failing(dir, fn -> "already failing" end)
-
-    assert %{"status" => "failed", "dir" => run} = Checkout.analyse("/root", "proj", "certify")
-    assert [{"certify", ^run}] = justs()
-
-    assert %{"status" => "failed", "note" => note, "dir" => ^run} =
-             Checkout.analyse("/root", "proj", "certify")
-
-    assert note =~ "already failing"
-    refute_received {:just, _recipe, _run, _cd}
-    assert run_dirs(dir, "t1") == [run]
-  end
-
-  test "a recipe that failed with no error result is still failed when read again", %{
-    tmp_dir: dir
-  } do
-    Application.put_env(:workflow, :cmd, fn
-      "git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], _opts ->
-        {dir <> "\n", 0}
-
-      "git", ["rev-parse", "HEAD^{tree}"], _opts ->
-        {"t1\n", 0}
-    end)
-
-    on_exit(fn -> Application.delete_env(:workflow, :cmd) end)
-
-    Workflow.Sarif.merge_meta(Path.join(analysis_dir(dir, "t1"), "100"), %{
-      "recipe" => "certify",
-      "at" => "x",
-      "took_ms" => 1,
-      "exit" => 1
-    })
-
-    assert %{"status" => "failed", "note" => note} = Checkout.analyse("/root", nil, "certify")
-    assert note =~ "exit 1"
-  end
-
-  test "evidence-runs: criterion 5 - run afresh, a recipe makes a new run folder and runs again, the old evidence kept",
-       %{tmp_dir: dir} do
-    failing(dir, fn -> "boom" end)
-
-    assert %{"dir" => old_certify} = Checkout.analyse("/root", nil, "certify")
-    assert %{"dir" => old_run} = Checkout.analyse("/root", nil, "run")
-    assert [{"certify", ^old_certify}, {"run", ^old_run}] = justs()
-
-    Checkout.afresh(dir, "i1")
-
-    assert %{"dir" => new_certify} = Checkout.analyse("/root", nil, "certify")
-    assert %{"dir" => new_run} = Checkout.analyse("/root", nil, "run")
-    assert [{"certify", ^new_certify}, {"run", ^new_run}] = justs()
-
-    assert run_dirs(dir, "t1") == [old_certify, old_run, new_certify, new_run]
-
-    assert File.exists?(Path.join(old_certify, "compiler.sarif"))
-    assert %{"recipe" => "certify", "exit" => 0} = Workflow.Sarif.meta(old_certify)
-
-    # The new runs are read back after that, not run a third time.
-    assert %{"dir" => ^new_certify} = Checkout.analyse("/root", nil, "certify")
-    refute_received {:just, _recipe, _run, _cd}
+    assert_received {:just, "certify", ^run, "/root/proj"}
   end
 
   test "push-to-dev: criterion 1", %{tmp_dir: dir} do

@@ -14,8 +14,6 @@ defmodule Workflow.Checkout do
 
   require Logger
 
-  alias Workflow.Sarif
-
   @doc """
   Makes a worktree checkout for `id` beside `repo`, on a branch named for its
   `kind`, reusing one already there. The first time, before the work ever starts,
@@ -538,14 +536,6 @@ defmodule Workflow.Checkout do
           end
         end)
       end)
-
-      # `analyse/3` reads a recipe's latest run at the tree rather than run it again:
-      # marked afresh, the next makes a new run folder. The evidence is kept.
-      dir_analysis = analysis_dir(root)
-
-      for recipe <- ["run", "certify"], {run, _meta} <- [Sarif.latest(dir_analysis, recipe)] do
-        Sarif.merge_meta(run, %{"afresh" => true})
-      end
     end
 
     :ok
@@ -797,67 +787,27 @@ defmodule Workflow.Checkout do
   end
 
   @doc """
-  Analyses `dir` of the checkout with the recipe named `recipe`: runs `just <recipe>
-  <directory>` in the project, handed a run folder of its own
-  (`<git common dir>/workflow/analysis/<tree>/<unix time>/`) that holds the SARIF
-  files it writes and one meta.json for the run (recipe, at, took_ms, exit), and
-  reads the verdict from there. A tree already analysed with `recipe` has its
-  latest run read, not run again. With `into`, the recipe is given that folder of
-  the tree's analysis directory instead.
+  Runs `just <recipe> <folder>` in `dir` of the checkout and answers by its exit:
+  passed, or failed with the end of what it printed as the note. The folder
+  (`<git common dir>/workflow/analysis/<tree>/<recipe>`, or `into` there) is the
+  recipe's to leave files in, and comes back as `dir`. The loop reads nothing in it.
 
   With a `context` (`certify/<work id>`, `run/<work id>`, `demo/<work id>`), the recipe is also
   given EVIDENCE_CONTEXT as that and one EVIDENCE_CORRELATION uuid, and the
   evidence it leaves in the project is sent up afterwards (`Workflow.Upload`).
-  The verdict is the recipe's exit, whatever becomes of the upload.
   """
   @spec analyse(
           String.t(),
           String.t() | nil,
           String.t() | [String.t()],
-          [
-            {String.t(), String.t()}
-          ],
+          [{String.t(), String.t()}],
           String.t() | nil,
           String.t() | nil
-        ) ::
-          map()
+        ) :: map()
   def analyse(root, dir, recipe, env \\ [], into \\ nil, context \\ nil) do
     dir_analysis = analysis_dir(root)
-    # A recipe with arguments is kept in meta.json by its whole command, its
-    # environment first, so each variant at one tree is run.
     args = List.wrap(recipe)
-    recipe = Enum.join(Enum.map(env, fn {k, v} -> "#{k}=#{v}" end) ++ args, " ")
-
-    latest =
-      if into do
-        target = Path.join(dir_analysis, into)
-        meta = Sarif.meta(target)
-        if meta["recipe"] == recipe and meta["afresh"] != true, do: {target, meta}
-      else
-        Sarif.latest(dir_analysis, recipe)
-      end
-
-    # A recipe that failed without leaving an error result still failed: its exit is kept.
-    if latest do
-      {target, ran} = latest
-
-      Sarif.verdict(
-        target,
-        ran["exit"],
-        "`just #{recipe}` failed at this tree (exit #{ran["exit"]})."
-      )
-    else
-      run_recipe(root, dir, dir_analysis, args, env, recipe, into, context)
-    end
-  end
-
-  # What a recipe the loop runs is given: the call's own `env`, and the plugin's
-  # (`Workflow.Plugin.env/0`, as each agent's shell has), so a project's recipes
-  # can find it. Not set with no plugin.
-  defp recipe_env(env), do: Workflow.Plugin.env() ++ env
-
-  defp run_recipe(root, dir, dir_analysis, args, env, recipe, into, context) do
-    target = if into, do: Path.join(dir_analysis, into), else: Sarif.new_run(dir_analysis)
+    target = Path.join(dir_analysis, into || hd(args))
     project = Path.join(root, dir || ".")
     started = System.monotonic_time(:millisecond)
     File.mkdir_p!(target)
@@ -873,25 +823,23 @@ defmodule Workflow.Checkout do
     if context, do: Workflow.Upload.upload(project, before)
 
     took_ms = System.monotonic_time(:millisecond) - started
+    line = "just #{Enum.join(args, " ")}: exit #{status} in #{took_ms}ms"
+    Logger.info("[Workflow] #{line} in #{project}")
+    log(Path.join(dir_analysis, "log"), line)
 
-    Logger.info("[Workflow] #{recipe} in #{project}: exit #{status} in #{took_ms}ms")
-
-    Sarif.merge_meta(target, %{
-      "tree" => Path.basename(dir_analysis),
-      "recipe" => recipe,
-      "at" => now(),
-      "took_ms" => took_ms,
-      "exit" => status
-    })
-
-    log(Path.join(dir_analysis, "log"), "just #{recipe}: exit #{status} in #{took_ms}ms")
-
-    Sarif.verdict(target, status, output)
+    if status == 0,
+      do: %{"status" => "passed", "dir" => target},
+      else: %{"status" => "failed", "note" => String.slice(output, -4000, 4000), "dir" => target}
   end
+
+  # What a recipe the loop runs is given: the call's own `env`, and the plugin's
+  # (`Workflow.Plugin.env/0`, as each agent's shell has), so a project's recipes
+  # can find it. Not set with no plugin.
+  defp recipe_env(env), do: Workflow.Plugin.env() ++ env
 
   @doc """
   The path of the work's log at the tree the checkout is at now: `log` in the
-  tree's analysis directory, beside its SARIF files and meta.json. Nil where
+  tree's analysis directory, beside what its recipes left. Nil where
   there is no checkout or no git.
   """
   @spec log(String.t()) :: String.t() | nil
