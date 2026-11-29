@@ -20,6 +20,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
         id: 7hd2k3pz
         scenarios:
           - happy: An owner invites by email and the invite is sent.
+            enforce: true
             id: x9m4c8tb
     #{more}\
     """
@@ -192,7 +193,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
     assert kept["story_at"] == head
   end
 
-  test "story-hand-in-pins-a-commit: criterion 4 - a story with open questions at that commit is refused naming them, unless go: true",
+  test "story-hand-in-pins-a-commit: criterion 4 - a story with open questions at that commit is refused naming them",
        %{chat: chat, tool: tool} do
     questions = "questions:\n  - Can an owner cancel an invite?\n  - Do invites expire?\n"
     sha = commit(chat, [{@path, story("As an owner I want to invite.", questions)}])
@@ -202,13 +203,6 @@ defmodule Workflow.StoryHandInPinsACommitTest do
     assert refused =~ "Can an owner cancel an invite?"
     assert refused =~ "Do invites expire?"
     refute_receive {:agent, _step, _work}, 300
-
-    assert {:ok, said} =
-             hand_in(tool, %{"kind" => "story", "id" => "s1", "at" => sha, "go" => true})
-
-    refute said =~ "Refused:"
-    assert_receive {:agent, _step, work}, 5_000
-    assert work["story_at"] == sha
   end
 
   test "story-hand-in-pins-a-commit: criterion 5 - a newer sha while the first is in flight queues <story>-<short sha>, started once the first is stopped with the diff in its note; the same sha again is refused",
@@ -218,6 +212,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
     grown =
       story("As an owner I want to invite.") <>
         "      - fails: A member tries to invite and is told only owners can.\n" <>
+        "        enforce: true\n" <>
         "        id: r5w2n7qa\n"
 
     new = commit(chat, [{@path, grown}])
@@ -265,7 +260,12 @@ defmodule Workflow.StoryHandInPinsACommitTest do
       "id" => "s2",
       "title" => "Leave a team",
       "story" => "As a member I want to leave a team.",
-      "rules" => [%{"rule" => "Anyone may leave.", "scenarios" => [%{"happy" => "They leave."}]}]
+      "rules" => [
+        %{
+          "rule" => "Anyone may leave.",
+          "scenarios" => [%{"enforce" => true, "happy" => "They leave."}]
+        }
+      ]
     }
 
     assert {:ok, _said} = hand_in(tool, full)

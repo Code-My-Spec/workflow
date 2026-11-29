@@ -17,6 +17,7 @@ defmodule Workflow.StopKeepsTheStoryTest do
       id: 7hd2k3pz
       scenarios:
         - happy: An owner invites by email and the invite is sent.
+          enforce: true
           id: x9m4c8tb
   """
 

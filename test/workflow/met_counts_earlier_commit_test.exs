@@ -63,7 +63,16 @@ defmodule Workflow.MetCountsEarlierCommitTest do
       "@tag criterion: \"bbbb2222\"\ntest \"does b\" do\nend\n"
     )
 
-    rules = [%{"rule" => "r", "scenarios" => [%{"id" => "aaaa1111"}, %{"id" => "bbbb2222"}]}]
+    rules = [
+      %{
+        "rule" => "r",
+        "scenarios" => [
+          %{"id" => "aaaa1111", "enforce" => true},
+          %{"id" => "bbbb2222", "enforce" => true}
+        ]
+      }
+    ]
+
     work = %{"id" => "s1", "root" => dir, "rules" => rules}
     assert %{named: [2]} = Workflow.Story.observe(work, %{head: "t", results: %{}})
   end

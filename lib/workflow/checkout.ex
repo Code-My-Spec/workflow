@@ -944,43 +944,38 @@ defmodule Workflow.Checkout do
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
       with :ok <- follow(main_copy, remote, branch),
-           :ok <- keeps_enforced(main_copy, commit) do
+           :ok <- keeps_stories(main_copy, commit, id) do
         land(main_copy, commit, remote, branch, before, id, trailers)
       end
     end)
   end
 
-  @enforced [".code_my_spec/journeys/ENFORCED", ".code_my_spec/stories/ENFORCED"]
-
-  # The lists of enforced journeys and criteria only grow. A list with a line gone still
-  # checks, each line being signed by itself, so only here is it caught: a work
-  # that takes a journey off the main copy's list, or the list away, does not land.
-  defp keeps_enforced(main_copy, commit) do
-    slugs = fn rev ->
-      for list <- @enforced,
-          {:ok, file} <- [git(main_copy, ["show", "#{rev}:#{list}"])],
-          line <- String.split(file, "\n", trim: true),
-          do: hd(String.split(line))
-    end
-
-    # What the merge would leave, not the work's own copy: a work that never
-    # merged the main copy's newest list still lands with it.
-    merged =
-      case git(main_copy, ["merge-tree", "--write-tree", "HEAD", commit]) do
-        {:ok, tree} -> tree |> String.split() |> List.first(commit)
-        _conflicts_or_old_git -> commit
+  # Story and journey files are the product manager's: a work lands no change to
+  # one but its own, named for it. Every other is refused here, whatever wrote it.
+  # shortcut: its own file's words are not checked against the hand-in, add that
+  # if a coder is seen changing its own story.
+  defp keeps_stories(main_copy, commit, id) do
+    names =
+      case git(main_copy, ["diff", "--name-only", "HEAD...#{commit}"]) do
+        {:ok, names} -> names
+        # Unread (no common history): `land/7` says why the merge cannot be made.
+        _unread -> ""
       end
 
-    case slugs.("HEAD") -- slugs.(merged) do
+    case for name <- String.split(names, "\n", trim: true),
+             name =~ ~r{(^|/)\.code_my_spec/(stories|journeys)/[^/]+\.yml$},
+             Path.basename(name) != "#{id}.yml",
+             do: name do
       [] ->
         :ok
 
-      gone ->
+      changed ->
         %{
           "status" => "refused",
           "note" =>
-            "#{Enum.join(@enforced, " or ")} no longer lists #{Enum.join(gone, ", ")}. Only the server writes " <>
-              "its lines: put the main copy's lines back beside your own, and commit."
+            "This work changes story or journey files that are not its own: " <>
+              "#{Enum.join(changed, ", ")}. Only the product manager writes those: put each " <>
+              "back as the main copy has it (`git checkout <main> -- <file>`), and commit."
         }
     end
   end

@@ -170,9 +170,6 @@ defmodule Workflow.WorksAreServerRecordsTest do
     {{:ok, %{"works" => works}}, records}
   end
 
-  defp answer("enforce", %{"criterion" => id}, records),
-    do: {{:ok, %{"line" => "#{id} signed"}}, records}
-
   defp answer(_event, _payload, records), do: {{:error, %{"reason" => "unknown"}}, records}
 
   defp records(server) do
@@ -386,51 +383,6 @@ defmodule Workflow.WorksAreServerRecordsTest do
     assert_received {:server, "claimed", _}
     assert %{"i1" => %{"step" => "review", "status" => "running"}} = records(server)
 
-    stop(main)
-  end
-
-  test "a story's scenarios marked enforce, and no others, are signed by the server at hand-in and join the checkout's enforced list in its first commit",
-       %{main: main} do
-    File.mkdir_p!(Path.join(main, ".code_my_spec/stories"))
-    commit(main, ".code_my_spec/stories/ENFORCED", "old signed\n", "a list")
-
-    story = %{
-      "id" => "s1",
-      "kind" => "story",
-      "workflow" => "story",
-      "subject" => %{
-        "title" => "Invite",
-        "story" => "An owner invites a teammate.",
-        "rules" => [
-          %{
-            "rule" => "r",
-            "scenarios" => [
-              %{"id" => "sc2", "happy" => "b", "enforce" => true},
-              %{"id" => "sc1", "happy" => "a", "enforce" => true},
-              %{"id" => "sc3", "happy" => "c"}
-            ]
-          }
-        ]
-      }
-    }
-
-    server([record(story)])
-
-    Application.put_env(:workflow, :agents_run, fn _step, _work -> Process.sleep(:infinity) end)
-
-    capture_log(fn ->
-      Workflow.Server.handle_message("loop:p1", "work", record(story), Slipstream.new_socket())
-      assert_receive {:updated, %{"step" => "specify"}}, 10_000
-      root = main <> "-s1"
-
-      assert File.read!(Path.join(root, ".code_my_spec/stories/ENFORCED")) ==
-               "old signed\nsc1 signed\nsc2 signed\n"
-
-      assert git(root, ~w(status --porcelain .code_my_spec/stories/ENFORCED)) == ""
-    end)
-
-    assert_received {:server, "enforce", %{"criterion" => "sc1"}}
-    refute_received {:server, "enforce", %{"criterion" => "sc3"}}
     stop(main)
   end
 

@@ -271,10 +271,9 @@ defmodule Workflow.Parts do
     numbered ++ tagged
   end
 
-  # The story's scenario ids, in its criteria's order; none for a work with no rules.
+  # The story's built scenarios' ids, in its criteria's order; none for a work with no rules.
   defp scenarios(%{"rules" => rules}) when is_list(rules),
-    do:
-      for(%{} = rule <- rules, %{} = scenario <- List.wrap(rule["scenarios"]), do: scenario["id"])
+    do: for(rule <- rules, scenario <- Workflow.StoryFile.built(rule), do: scenario["id"])
 
   defp scenarios(_work), do: []
 

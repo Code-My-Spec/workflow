@@ -77,8 +77,16 @@ defmodule Workflow.StoryIdsTest do
           "id" => ids[:rule],
           "rule" => "Only an owner may invite.",
           "scenarios" => [
-            %{"id" => ids[:happy], "happy" => "An owner invites and the invite is sent."},
-            %{"id" => ids[:fails], "fails" => "A member tries to invite and is refused."}
+            %{
+              "id" => ids[:happy],
+              "enforce" => "true",
+              "happy" => "An owner invites and the invite is sent."
+            },
+            %{
+              "id" => ids[:fails],
+              "enforce" => "true",
+              "fails" => "A member tries to invite and is refused."
+            }
           ]
         }
       ]

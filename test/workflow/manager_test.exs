@@ -159,7 +159,7 @@ defmodule Workflow.ManagerTest do
     assert brief =~ "ask back, in your reply, only when something a test would need is missing"
   end
 
-  test "story-shape: the brief says to write a request up as rules and scenarios, record anything unsettled as questions, and hand in a story with open questions only when the person says to go ahead anyway",
+  test "story-shape: the brief says to write a request up as rules and scenarios, record anything unsettled as questions, mark each scenario enforced or not, and not hand in a story with open questions",
        %{tmp_dir: dir} do
     configure(@manager, dir)
     manager_run("never")
@@ -173,8 +173,8 @@ defmodule Workflow.ManagerTest do
     assert brief =~ "write a request up as rules and scenarios"
     assert brief =~ "record anything unsettled as questions"
 
-    assert brief =~
-             "hand in a story that still has open questions only when the person says to go ahead anyway"
+    assert brief =~ "only a scenario marked true is built"
+    assert brief =~ "a story with open questions is not handed in"
   end
 
   test "loop-failures: the brief says a failure the loop reports is the manager's to act on at once, by handing in an issue with its text, without asking; asking is only for what a person must decide",
@@ -409,9 +409,14 @@ defmodule Workflow.ManagerTest do
         "id" => "7hd2k3pz",
         "rule" => "Only an owner may invite.",
         "scenarios" => [
-          %{"id" => "x9m4c8tb", "happy" => "An owner invites by email and the invite is sent."},
+          %{
+            "id" => "x9m4c8tb",
+            "enforce" => true,
+            "happy" => "An owner invites by email and the invite is sent."
+          },
           %{
             "id" => "r5w2n7qa",
+            "enforce" => true,
             "fails" => "A member tries to invite and is told only owners can."
           }
         ]
@@ -497,9 +502,14 @@ defmodule Workflow.ManagerTest do
         "id" => "7hd2k3pz",
         "rule" => "Only an owner may invite.",
         "scenarios" => [
-          %{"id" => "x9m4c8tb", "happy" => "An owner invites by email and the invite is sent."},
+          %{
+            "id" => "x9m4c8tb",
+            "enforce" => "true",
+            "happy" => "An owner invites by email and the invite is sent."
+          },
           %{
             "id" => "r5w2n7qa",
+            "enforce" => "true",
             "fails" => "A member tries to invite and is told only owners can."
           }
         ]
@@ -658,7 +668,9 @@ defmodule Workflow.ManagerTest do
       "rules" => [
         %{
           "rule" => "Only an owner may invite.",
-          "scenarios" => [%{"happy" => "An owner invites by email and the invite is sent."}]
+          "scenarios" => [
+            %{"enforce" => true, "happy" => "An owner invites by email and the invite is sent."}
+          ]
         }
       ],
       "questions" => []
@@ -1106,9 +1118,9 @@ defmodule Workflow.ManagerTest do
         {"git", ["branch" | _]} ->
           {"", 0}
 
-        # No enforced list in these checkouts.
-        {"git", [show | _]} when show in ["show", "merge-tree"] ->
-          {"", 128}
+        # No story file changed in these checkouts.
+        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
+          {"", 0}
 
         {"git", ["merge" | _]} ->
           {"", 0}

@@ -275,15 +275,43 @@ defmodule Workflow.StoryFile do
   defp read_scalar(text), do: text
 
   @doc """
-  A story's criteria: those it was handed in with, or else one per scenario, in
-  order, each its rule followed by the scenario's text.
+  A story's criteria: those it was handed in with, or else one per scenario
+  marked `enforce: true`, in order, each its rule followed by the scenario's
+  text. A scenario not enforced stays written down and is not built.
   """
   @spec criteria(map()) :: list() | nil
   def criteria(%{"criteria" => criteria}) when is_list(criteria), do: criteria
 
   def criteria(%{"rules" => rules}) when is_list(rules) do
-    for rule <- rules, scenario <- List.wrap(rule["scenarios"]) do
+    for rule <- rules, scenario <- built(rule) do
       Enum.join([rule["rule"], scenario_text(scenario)] |> Enum.reject(&(&1 in [nil, ""])), " ")
+    end
+  end
+
+  @doc "A rule's scenarios that are built: those marked `enforce: true`."
+  @spec built(term()) :: [map()]
+  def built(rule) do
+    for %{"enforce" => enforce} = scenario <- List.wrap(get(rule, "scenarios")),
+        enforce in [true, "true"],
+        do: scenario
+  end
+
+  @doc """
+  Why a story cannot be saved or handed in for its scenarios: the refusal naming
+  each one that does not say `enforce: true` or `enforce: false`; nil when all do.
+  """
+  @spec enforce_refused(map()) :: String.t() | nil
+  def enforce_refused(story) do
+    unsaid =
+      for {rule, r} <- Enum.with_index(List.wrap(story["rules"]), 1),
+          {scenario, s} <- Enum.with_index(List.wrap(get(rule, "scenarios")), 1),
+          get(scenario, "enforce") not in [true, false, "true", "false"],
+          do: "scenario #{s} of rule #{r}"
+
+    if unsaid != [] do
+      "Refused: every scenario says `enforce: true` (built now, with a test that stays) or " <>
+        "`enforce: false` (written down, not built). These do not: #{Enum.join(unsaid, "; ")}. " <>
+        "Mark true only the one or two the story is not worth having without. Nothing was started."
     end
   end
 
@@ -299,7 +327,7 @@ defmodule Workflow.StoryFile do
 
     named =
       for rule <- rules,
-          scenario <- List.wrap(get(rule, "scenarios")),
+          scenario <- built(rule),
           do: [{"rule", get(rule, "id")}, {"scenario", get(scenario, "id")}]
 
     if is_list(criteria) and length(criteria) == length(named) do
@@ -527,10 +555,11 @@ defmodule Workflow.StoryFile do
 
   defp rules(other), do: [" ", scalar(other), "\n"]
 
-  defp scenario(%{"id" => id} = scenario) do
+  defp scenario(scenario) when is_map(scenario) do
     # `enforce` goes last: it marks the scenario, and is none of its words.
-    {enforce, said} = Map.pop(Map.delete(scenario, "id"), "enforce")
-    marked = if enforce in [true, "true"], do: [{"enforce", "true"}], else: []
+    {id, scenario} = Map.pop(scenario, "id")
+    {enforce, said} = Map.pop(scenario, "enforce")
+    marked = if is_nil(enforce), do: [], else: [{"enforce", to_string(enforce)}]
 
     case Enum.to_list(said) ++ marked do
       [{kind, text} | more] ->
@@ -543,10 +572,6 @@ defmodule Workflow.StoryFile do
       [] ->
         ["      - id: ", plain(id), "\n"]
     end
-  end
-
-  defp scenario(scenario) when is_map(scenario) do
-    Enum.map(scenario, fn {kind, text} -> ["      - ", plain(kind), ": ", plain(text), "\n"] end)
   end
 
   defp scenario(text), do: ["      - ", plain(text), "\n"]

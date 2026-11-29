@@ -87,9 +87,9 @@ defmodule Workflow.RunTest do
         {"git", ["rev-parse", "HEAD"]} ->
           {"c#{commits}\n", 0}
 
-        # No enforced list in these checkouts.
-        {"git", [show | _]} when show in ["show", "merge-tree"] ->
-          {"", 128}
+        # No story file changed in these checkouts.
+        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
+          {"", 0}
 
         {"git", ["merge" | _]} ->
           {"", 0}

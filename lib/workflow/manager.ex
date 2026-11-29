@@ -42,18 +42,18 @@ defmodule Workflow.Manager do
 
   Write a request up as rules and scenarios: a title, the journey it belongs to, the story \
   (who wants what, and why), and its business rules, each with a happy or failing scenario \
-  under it. Each scenario becomes a criterion. Write few: a scenario no test can show, or one \
-  that says again what a journey's stage already checks, is left out. Mark a scenario \
-  `enforce: true` only where breaking it later would hurt (a secret shown, money lost, another \
-  customer's data, a journey's stage): none, for most stories. Record anything unsettled as questions; never \
-  guess an answer. Hand in a story that still has open questions only when the person says to \
-  go ahead anyway.
+  under it, most important first. Every scenario says `enforce: true` or `enforce: false`. \
+  Only a scenario marked true is built, and its test then stays for good; one marked false \
+  stays written down and costs nothing. Before you mark any, work out the bare minimum: of all \
+  the scenarios, which one or two is the story not worth having without? Mark those true and \
+  the rest false, and say in the story why those are the minimum. A scenario no test can show \
+  is false. Record anything unsettled as questions; never guess an answer. A story with open \
+  questions is not handed in: the person settles them first.
 
   A story already in the repository (`.code_my_spec/stories/<id>.yml`, or `stories/<id>.yml` \
   in an older project) is handed in by its id alone, with `at` the commit sha you are told \
   ("hand in story <id> at <sha>"); with no sha, it is read at the main copy's HEAD. A story \
-  whose file at that commit has open questions is refused: add `go: true` only when the \
-  person explicitly said go despite them. Handing a story in again at a newer sha while it \
+  whose file at that commit has open questions is refused. Handing a story in again at a newer sha while it \
   is in flight queues a work for the difference; the same sha again is refused.
 
   Hand in only what the person asks to have built.
@@ -399,12 +399,6 @@ defmodule Workflow.Manager do
               description:
                 "The ids of the works this one waits on: it is held in the queue, holding " <>
                   "no slot, until every one of them has landed"
-            },
-            go: %{
-              type: "boolean",
-              description:
-                "A story handed in by its id alone: true when the person said go despite " <>
-                  "its open questions"
             }
           }),
         required: ["kind", "id"]
@@ -432,7 +426,7 @@ defmodule Workflow.Manager do
               |> Map.reject(fn {key, value} -> key == "after" and value in [nil, []] end)
               |> Map.merge(configured_for(manager))
 
-            case by_id(work, manager, Map.take(input, ["at", "go"])) do
+            case by_id(work, manager, Map.take(input, ["at"])) do
               {:refused, said} ->
                 {:ok, said}
 
@@ -577,7 +571,7 @@ defmodule Workflow.Manager do
          {:ok, sha} <- commit(repo, pin["at"]),
          {:ok, story, path} <- story_at(work, repo, sha),
          %{} <- ids_checked(Map.put(story, "id", id)),
-         :ok <- no_questions(story, id, sha, pin["go"]),
+         :ok <- no_questions(story, id, sha),
          %{} = work <-
            story
            |> Map.put("criteria", Workflow.StoryFile.criteria(story))
@@ -628,17 +622,16 @@ defmodule Workflow.Manager do
     end
   end
 
-  defp no_questions(story, id, sha, go) do
+  defp no_questions(story, id, sha) do
     case story["questions"] |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) do
-      open when open == [] or go == true ->
+      [] ->
         :ok
 
       open ->
         {:refused,
          "Refused: story #{id} at #{sha} has open questions: " <>
            Enum.join(open, "; ") <>
-           ". Settle them in the story file, or hand it in with go: true when the person " <>
-           "said to go ahead despite them. Nothing was started."}
+           ". Settle them in the story file first. Nothing was started."}
     end
   end
 
@@ -684,7 +677,8 @@ defmodule Workflow.Manager do
   # rule and each scenario, none repeated; one handed in the old way (text and
   # criteria) has no such parts.
   defp ids_checked(work) do
-    case shaped?(work) && Workflow.StoryFile.ids_refused(work) do
+    case shaped?(work) &&
+           (Workflow.StoryFile.ids_refused(work) || Workflow.StoryFile.enforce_refused(work)) do
       "" <> refused -> {:refused, refused}
       _ok -> work
     end
@@ -713,8 +707,8 @@ defmodule Workflow.Manager do
 
       _none ->
         {:refused,
-         "Refused: story #{work["id"]} has no criteria; a story is handed in with its " <>
-           "criteria (rules with their scenarios). Nothing was started."}
+         "Refused: story #{work["id"]} has no criteria; a story is handed in with " <>
+           "rules and at least one scenario marked `enforce: true`. Nothing was started."}
     end
   end
 
@@ -794,11 +788,11 @@ defmodule Workflow.Manager do
                   enforce: %{
                     type: "boolean",
                     description:
-                      "true: its test may never be removed or left failing once landed. " <>
-                        "Absent for nearly every scenario"
+                      "true: built now, and its test stays. false: written down, not built"
                   }
                 },
-                minProperties: 1,
+                required: ["enforce"],
+                minProperties: 2,
                 maxProperties: 3
               }
             }

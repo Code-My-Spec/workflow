@@ -21,7 +21,7 @@ defmodule Workflow.Agents do
   @tools %{
     read: Alloy.Tool.Core.Read,
     edit: Alloy.Tool.Core.Edit,
-    write: Alloy.Tool.Core.Write,
+    write: Workflow.Write,
     bash: Alloy.Tool.Core.Bash
   }
 

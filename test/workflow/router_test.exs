@@ -45,9 +45,9 @@ defmodule Workflow.RouterTest do
         {"git", ["rev-parse", "HEAD"]} ->
           {"c0\n", 0}
 
-        # No enforced list in these checkouts.
-        {"git", [show | _]} when show in ["show", "merge-tree"] ->
-          {"", 128}
+        # No story file changed in these checkouts.
+        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
+          {"", 0}
 
         {"git", ["merge" | _]} ->
           {"", 0}
@@ -1099,10 +1099,12 @@ defmodule Workflow.RouterTest do
             "scenarios" => [
               %{
                 "id" => "x9m4c8tb",
+                "enforce" => true,
                 "happy" => "An owner invites by email and the invite is sent."
               },
               %{
                 "id" => "r5w2n7qa",
+                "enforce" => true,
                 "fails" => "A member tries to invite and is told only owners can."
               }
             ]

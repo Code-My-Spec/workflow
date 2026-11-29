@@ -171,8 +171,17 @@ defmodule Workflow.AgentsTest do
 
     refute Agents.message(step, work, [%{role: :user, content: "before"}]) =~ "lists lots"
 
-    # A story handed in with rules is shown one criterion per scenario.
-    ruled = %{"text" => "t", "rules" => [%{"rule" => "Bids", "scenarios" => ["one wins"]}]}
+    # A story handed in with rules is shown one criterion per enforced scenario.
+    ruled = %{
+      "text" => "t",
+      "rules" => [
+        %{
+          "rule" => "Bids",
+          "scenarios" => [%{"happy" => "one wins", "enforce" => true}, %{"happy" => "cut"}]
+        }
+      ]
+    }
+
     assert Agents.message(step, ruled, []) =~ "1. Bids one wins"
 
     # An issue has no criteria; nothing is said of them.
@@ -185,7 +194,12 @@ defmodule Workflow.AgentsTest do
       "id" => "public-auction-page",
       "title" => "Public auction page",
       "story" => "As a visitor I want to see an auction's lots.",
-      "rules" => [%{"rule" => "Lots are listed", "scenarios" => ["a visitor sees them"]}]
+      "rules" => [
+        %{
+          "rule" => "Lots are listed",
+          "scenarios" => [%{"happy" => "a visitor sees them", "enforce" => true}]
+        }
+      ]
     }
 
     for {name, actor} <- [specify: :qa, work: :coder, review: :reviewer] do
