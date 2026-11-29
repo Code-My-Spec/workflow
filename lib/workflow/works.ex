@@ -24,7 +24,8 @@ defmodule Workflow.Works do
   @down [:no_server, :not_joined, :not_connected]
 
   @doc """
-  Has the server make the record of `work` as it is handed in, and claims it:
+  Has the server make the record of `work` as it is handed in, and claims it
+  (a held work handed in again claims the record it has):
   `{:ok, work}` to run, the work as the record says it; `:local` with no line
   to a server, or one not up; `{:error, why}` when either is refused, and nothing is run.
   """
@@ -35,7 +36,20 @@ defmodule Workflow.Works do
     case Workflow.Server.call("hand_in", record) do
       {:ok, %{"work" => %{"id" => ^id} = made}} -> claim(made)
       {:error, down} when down in @down -> :local
-      other -> refused(id, "hand_in", other)
+      other -> resumed(id, other)
+    end
+  end
+
+  # Seen live: a journey held after three identical sends could not be handed in
+  # again, because the server keeps its unfinished record. A work the loop is not
+  # running resumes on the record it already holds; the refusal stands otherwise.
+  defp resumed(id, refusal) do
+    with false <- Enum.any?(Run.story_works(), &(&1["id"] == id)),
+         {:ok, %{"work" => %{"id" => ^id} = record}} <-
+           Workflow.Server.call("claim", %{"work" => id}) do
+      {:ok, work(record)}
+    else
+      _in_flight_or_not_ours -> refused(id, "hand_in", refusal)
     end
   end
 
