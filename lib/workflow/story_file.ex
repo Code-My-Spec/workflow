@@ -50,8 +50,14 @@ defmodule Workflow.StoryFile do
   older `stories/<id>.yml`.
   """
   @spec paths(map()) :: [String.t()]
-  def paths(%{"id" => id} = work),
-    do: [in_project(work, ".code_my_spec/stories", id), in_project(work, "stories", id)]
+  def paths(%{"id" => id} = work) do
+    stories = [in_project(work, ".code_my_spec/stories", id), in_project(work, "stories", id)]
+
+    # A journey the app keeps is `.code_my_spec/journeys/<slug>.yml`, read first.
+    if work["kind"] == "journey",
+      do: [in_project(work, ".code_my_spec/journeys", id) | stories],
+      else: stories
+  end
 
   @doc """
   The work's story file in `root`: `.code_my_spec/stories/<id>.yml` where it
@@ -59,8 +65,10 @@ defmodule Workflow.StoryFile do
   """
   @spec located(map(), String.t() | nil) :: String.t()
   def located(work, root) do
-    [new, old] = paths(work)
-    if is_binary(root) and File.exists?(Path.join(root, new)), do: new, else: old
+    paths = paths(work)
+
+    Enum.find(paths, &(is_binary(root) and File.exists?(Path.join(root, &1)))) ||
+      List.last(paths)
   end
 
   @doc """
@@ -132,7 +140,13 @@ defmodule Workflow.StoryFile do
 
   @doc "A recorded file's YAML read back into the fields `yaml/1` writes."
   @spec read(String.t()) :: map()
-  def read(yml), do: yml |> String.split("\n") |> read_fields(%{}) |> own_id() |> as_journey()
+  def read(yml),
+    do: yml |> String.split("\n") |> read_fields(%{}) |> app_journey() |> own_id() |> as_journey()
+
+  # The app's journey file names itself by `slug:`. Its `after:` orders journeys
+  # for a person; a work's `after` holds it until another work lands, so it is dropped.
+  defp app_journey(%{"slug" => _slug} = fields), do: Map.drop(fields, ["slug", "after"])
+  defp app_journey(fields), do: fields
 
   # A file in the story's shape (no `kind:`) holds the story's own id as `id:`;
   # the work's id stays its file name, so the story's is kept as `story_id`.
@@ -163,6 +177,17 @@ defmodule Workflow.StoryFile do
 
   defp read_value("rules", "", body), do: read_rules(body)
 
+  # The app's journey file writes a stage as a map (`id`, `name`, `done_when`,
+  # `stories`): read as the one line a stage handed in is, "name: done when".
+  defp read_value("stages", "", ["  - id:" <> _ | _] = body) do
+    body
+    |> Enum.chunk_while([], &stage_chunk/2, &{:cont, Enum.reverse(&1), []})
+    |> Enum.reject(&(&1 == []))
+    |> Enum.map(fn lines ->
+      "#{stage_field(lines, "name")}: #{stage_field(lines, "done_when")}"
+    end)
+  end
+
   defp read_value(_key, "", body) do
     for line <- body, [_, item] <- [Regex.run(~r/^  - (.*)$/, line)], do: read_scalar(item)
   end
@@ -176,6 +201,15 @@ defmodule Workflow.StoryFile do
 
   defp read_value(_key, "[]", _body), do: []
   defp read_value(_key, value, _body), do: read_scalar(value)
+
+  defp stage_chunk("  - " <> _ = line, acc), do: {:cont, Enum.reverse(acc), [line]}
+  defp stage_chunk(line, acc), do: {:cont, [line | acc]}
+
+  defp stage_field(lines, key) do
+    Enum.find_value(lines, "", fn line ->
+      with [_, value] <- Regex.run(~r/^\s+(?:- )?#{key}:\s*(.*)$/, line), do: read_scalar(value)
+    end)
+  end
 
   defp unindent("  " <> line), do: line
   defp unindent(line), do: line
