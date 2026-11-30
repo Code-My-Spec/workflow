@@ -63,6 +63,8 @@ release version app:
     # The plugin and instructions also go to the `dist` branch, tagged dist-v<version>:
     # a Claude Code cloud session can clone but cannot download a release's tarball.
     just --justfile "{{justfile()}}" --working-directory "$PWD" dist "$version" "$tarball"
+    # The Linux build for cloud sessions: built by Actions, pushed as tag dist-linux-x64-v<version>.
+    gh workflow run dist-linux.yml --repo "$repo" -f version="$version"
     git clone -q https://github.com/Code-My-Spec/homebrew-tap.git "$tmp/tap"
     mkdir -p "$tmp/tap/Formula"
     sed -e "s|__URL__|$url|" -e "s|__SHA256__|$sha|" "{{justfile_directory()}}/packaging/codemyspec.rb" > "$tmp/tap/Formula/codemyspec.rb"

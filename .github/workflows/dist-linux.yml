@@ -1,0 +1,49 @@
+# Builds the loop's Linux release for a published version and pushes it, with
+# that version's plugin and instructions, to the `dist-linux` branch as tag
+# dist-linux-x64-v<version>. A Claude Code cloud session installs the loop by
+# cloning that tag: its proxy refuses release downloads, and Hex failed there
+# during setup. `just release` starts this once dist-v<version> is pushed.
+name: dist-linux
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to build, N.N.N (its tags v<version> and dist-v<version> must exist)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    # The same Ubuntu as a cloud session: the release's crypto links its OpenSSL.
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ inputs.version }}
+          # The release reads its version from the tag.
+          fetch-depth: 0
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29.1.2"
+          elixir-version: "1.20.5"
+      - name: Build the release
+        run: |
+          MIX_ENV=prod mix deps.get --only prod
+          MIX_ENV=prod mix release --overwrite --path "$RUNNER_TEMP/dist"
+          "$RUNNER_TEMP/dist/bin/workflow" version
+      - name: Add the plugin and instructions
+        run: |
+          git clone -q --depth 1 --branch "dist-v$VERSION" "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/files"
+          cp -R "$RUNNER_TEMP/files/plugin" "$RUNNER_TEMP/files/instructions.md" "$RUNNER_TEMP/dist/"
+      - name: Push the tag
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          git init -q -b dist-linux
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -f
+          git commit -q -m "codemyspec $VERSION for Linux x64"
+          git tag "dist-linux-x64-v$VERSION"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" dist-linux "dist-linux-x64-v$VERSION"
