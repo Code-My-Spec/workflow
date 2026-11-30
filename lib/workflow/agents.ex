@@ -420,7 +420,16 @@ defmodule Workflow.Agents do
                 properties: %{
                   title: %{type: "string"},
                   body: %{type: "string"},
-                  recommended: %{type: "string", description: "The answer a \"yes\" accepts"}
+                  recommended: %{type: "string", description: "The answer a \"yes\" accepts"},
+                  options: %{
+                    type: "array",
+                    items: %{type: "string"},
+                    minItems: 2,
+                    maxItems: 4,
+                    description:
+                      "The choices the person picks from, the recommended one first. " <>
+                        "They can always write their own instead."
+                  }
                 },
                 required: ["title", "body", "recommended"]
               }
