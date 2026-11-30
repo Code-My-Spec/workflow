@@ -879,7 +879,7 @@ defmodule Workflow.Checkout do
   can take back (a journey's `Demo-Approved: <id>`).
   """
   @spec promote(String.t(), map(), String.t() | nil, [String.t()]) :: map()
-  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ []) do
+  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ [], product \\ false) do
     # The commit, not the branch: a detached checkout has no branch to name.
     {:ok, commit} = git(root, ~w(rev-parse HEAD))
 
@@ -892,7 +892,8 @@ defmodule Workflow.Checkout do
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
       with :ok <- follow(main_copy, remote, branch),
-           :ok <- keeps_stories(main_copy, commit, id) do
+           # The product manager's own work writes them: `Workflow.Interview` checks its files.
+           :ok <- if(product, do: :ok, else: keeps_stories(main_copy, commit, id)) do
         land(main_copy, commit, remote, branch, before, id, trailers)
       end
     end)
@@ -1032,7 +1033,9 @@ defmodule Workflow.Checkout do
   # One read, change and write of a work's results file at a time: two updates
   # close together each read it before the other wrote, and one was lost. The
   # lock is the file. Writes only a change; gives what was found.
-  defp update(root, id, change) do
+  @doc "Changes what is kept for the work with `change`, one change at a time, and answers it."
+  @spec update(String.t(), String.t(), (map() -> map())) :: map()
+  def update(root, id, change) do
     path = path(root, id)
 
     :global.trans({{__MODULE__, :results, path}, self()}, fn ->

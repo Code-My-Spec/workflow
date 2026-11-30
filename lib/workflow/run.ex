@@ -20,7 +20,9 @@ defmodule Workflow.Run do
   @templates %{
     "issue" => Workflow.Issue,
     "story" => Workflow.Story,
-    "journey" => Workflow.Journey
+    "journey" => Workflow.Journey,
+    "interview" => Workflow.Interview,
+    "personas" => {Workflow.Interview, "personas"}
   }
 
   @doc "The kinds of work there is a template for."
@@ -311,6 +313,8 @@ defmodule Workflow.Run do
       work ->
         payload = if is_map(payload), do: payload, else: %{}
         record_event(work["root"], id, name, payload)
+        # A round's answers are the round's, whatever tree they came in at.
+        if name == "answers", do: Workflow.Interview.answered(work["root"], id, payload)
 
         # A parked work resumes into a free slot, else as soon as one frees:
         # the loop's own call, with nothing waited on from the server (John,
@@ -446,10 +450,10 @@ defmodule Workflow.Run do
   # whose results at its tree put it at ci was promoted there: it landed too.
   defp merged(%{"kind" => kind, "id" => id, "root" => root} = work) do
     with %{commits: 0, dirty?: false} = snapshot <- Checkout.snapshot(root, id),
-         true <- at_ci?(kind, work) or Checkout.landed?(work["repo"], kind, id) do
-      steps = Workflow.Template.steps(template(kind))
-      coder = Enum.find(steps, &(&1.actor == :coder))
-
+         true <- at_ci?(kind, work) or Checkout.landed?(work["repo"], kind, id),
+         # A kind with no coder (an interview) has no ci to answer to: it walks on as it is.
+         %{} = coder <-
+           Enum.find(Workflow.Template.steps(template(kind)), &(&1.actor == :coder)) do
       case Workflow.Parts.ci(snapshot, coder.name) do
         :done -> {:landed, nil}
         {:to, _back, %{note: note}} -> {:landed, agent_step(coder, note)}

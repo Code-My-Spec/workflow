@@ -143,23 +143,7 @@ defmodule Workflow.ManagerTest do
              tell.execute.(%{"id" => "i9", "say" => "hello"}, %{})
   end
 
-  test "chat-interview: criterion 4 - the brief says requests arrive already interviewed, criteria are written from what is given, and it asks back only when something a test would need is missing",
-       %{tmp_dir: dir} do
-    configure(@manager, dir)
-    manager_run("never")
-    task = Task.async(fn -> Workflow.Manager.tell("one: a request") end)
-    assert_receive {:run, pid, _message, opts}, 2000
-    send(pid, :go)
-    Task.await(task)
-
-    brief = String.downcase(opts[:system_prompt])
-
-    assert brief =~ "arrive already interviewed"
-    assert brief =~ "write the criteria from what you are given"
-    assert brief =~ "ask back, in your reply, only when something a test would need is missing"
-  end
-
-  test "story-shape: the brief says to write a request up as rules and scenarios, record anything unsettled as questions, mark each scenario enforced or not, and not hand in a story with open questions",
+  test "the brief says something new to build is handed in as an interview, never written up as a story, and the person is given the page's link",
        %{tmp_dir: dir} do
     configure(@manager, dir)
     manager_run("never")
@@ -170,11 +154,9 @@ defmodule Workflow.ManagerTest do
 
     brief = opts[:system_prompt] |> String.downcase() |> String.replace(~r/\s+/, " ")
 
-    assert brief =~ "write a request up as rules and scenarios"
-    assert brief =~ "record anything unsettled as questions"
-
-    assert brief =~ "only a scenario marked true is built"
-    assert brief =~ "a story with open questions is not handed in"
+    assert brief =~ "you do not write the story: hand in an interview"
+    assert brief =~ "always give the person its link"
+    refute brief =~ "rules and scenarios"
   end
 
   test "loop-failures: the brief says a failure the loop reports is the manager's to act on at once, by handing in an issue with its text, without asking; asking is only for what a person must decide",

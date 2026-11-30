@@ -1,0 +1,107 @@
+defmodule Workflow.InterviewTest do
+  use ExUnit.Case, async: true
+
+  alias Workflow.Checkout
+  alias Workflow.Interview
+
+  @moduletag :tmp_dir
+
+  @questions [%{"title" => "Who is it for?", "body" => "Pick one.", "recommended" => "Owners"}]
+
+  defp current(results, template \\ Interview),
+    do: Workflow.current(template, %{head: "h", main: "main", commits: 0, results: results})
+
+  defp asked(n, answers \\ nil) do
+    round = %{"round" => n, "url" => "https://x/works/w", "questions" => @questions}
+    if answers, do: Map.put(round, "answers", answers), else: round
+  end
+
+  test "the product manager interviews first, with the ask tool's word and its own kind of agent" do
+    assert %{name: "interview", actor: :product, agent: %{asks: true, tools: tools}, note: note} =
+             current(%{})
+
+    assert note =~ "first round"
+    assert :write in tools
+    refute :edit in tools
+  end
+
+  test "an open round waits on its answers, whatever was decided; answered, they go back with every round" do
+    open = %{"rounds" => [asked(1)], "h" => %{"interview" => %{"status" => "pass"}}}
+    assert %{name: "answers", actor: :external, note: waiting} = current(open)
+    assert waiting =~ "https://x/works/w"
+
+    answered = %{"rounds" => [asked(1, [%{"title" => "Who is it for?", "answer" => "Renters"}])]}
+    assert %{name: "interview", note: note} = current(answered)
+    assert note =~ "Who is it for?"
+    assert note =~ "Answer: Renters"
+  end
+
+  test "passed with every round answered it is promoted, then queued, then done; personas end at promote" do
+    passed = %{"rounds" => [asked(1, [])], "h" => %{"interview" => %{"status" => "pass"}}}
+    assert %{name: "promote", actor: :system} = current(passed)
+
+    refused = put_in(passed, ["h", "promote"], %{"status" => "refused", "note" => "no enforce"})
+    assert %{name: "interview", note: "no enforce"} = current(refused)
+
+    promoted = put_in(passed, ["h", "promote"], %{"status" => "promoted"})
+    assert %{name: "queue", actor: :system} = current(promoted)
+    assert current(put_in(promoted, ["h", "queue"], %{"status" => "queued"})) == nil
+    assert current(promoted, {Interview, "personas"}) == nil
+  end
+
+  defp repo(dir) do
+    git = fn args -> {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true) end
+    git.(["init", "-q", "-b", "main"])
+    git.(["config", "user.name", "t"])
+    git.(["config", "user.email", "t@example.com"])
+    git.(["commit", "-q", "--allow-empty", "-m", "first"])
+    git
+  end
+
+  test "a round asked is kept under no tree, and its answers are put on it", %{tmp_dir: dir} do
+    repo(dir)
+    :ok = Interview.asked(dir, "w", %{"round" => 1, "url" => "u"}, @questions)
+
+    assert [%{"round" => 1, "questions" => @questions} = asked] =
+             Checkout.snapshot(dir, "w").results["rounds"]
+
+    refute Map.has_key?(asked, "answers")
+
+    :ok = Interview.answered(dir, "w", %{"round" => 1, "answers" => [%{"answer" => "yes"}]})
+
+    assert [%{"answers" => [%{"answer" => "yes"}]}] =
+             Checkout.snapshot(dir, "w").results["rounds"]
+  end
+
+  test "a story file with a scenario that does not say enforce is refused at promote; nothing committed is too",
+       %{tmp_dir: dir} do
+    git = repo(dir)
+    work = %{"root" => dir, "id" => "w"}
+    snapshot = %{main: "main", commits: 0, results: %{}}
+
+    assert %{"status" => "refused", "note" => nothing} =
+             Interview.perform("promote", work, snapshot)
+
+    assert nothing =~ "Nothing is committed"
+
+    git.(["checkout", "-q", "-b", "interview/w"])
+    File.mkdir_p!(Path.join(dir, ".code_my_spec/stories"))
+
+    File.write!(Path.join(dir, ".code_my_spec/stories/s.yml"), """
+    title: Sign in
+    rules:
+      - rule: A person signs in
+        scenarios:
+          - happy: They sign in
+    """)
+
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "story"])
+
+    assert %{"status" => "refused", "note" => note} =
+             Interview.perform("promote", work, %{snapshot | commits: 1})
+
+    assert note =~ ".code_my_spec/stories/s.yml"
+    assert note =~ "enforce"
+  end
+end

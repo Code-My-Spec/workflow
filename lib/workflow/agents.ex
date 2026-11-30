@@ -29,7 +29,7 @@ defmodule Workflow.Agents do
   @spec provider(Workflow.step(), map()) ::
           {:ok, {module(), map()}} | :none | {:error, String.t()}
   def provider(step, %{"root" => root} = work) do
-    case get_in(work, ["agents", to_string(step.actor)]) || work["agent"] do
+    case get_in(work, ["agents", to_string(step.actor)]) || product(step, work) || work["agent"] do
       %{"provider" => "claude-code"} = named ->
         # This machine's own `claude` login. Alloy compacts the conversation; the
         # CLI compacting its own copy too would leave the two apart.
@@ -55,6 +55,14 @@ defmodule Workflow.Agents do
         :none
     end
   end
+
+  # The product manager, where the settings name none: the coder's Claude Code, on Fable.
+  defp product(%{actor: :product}, work) do
+    with %{"provider" => "claude-code"} = coder <- get_in(work, ["agents", "coder"]),
+         do: Map.put(coder, "model", "claude-fable-5-2")
+  end
+
+  defp product(_step, _work), do: nil
 
   @doc """
   Runs the step's agent to the end of its turn. Answers what it decided, else
@@ -87,7 +95,7 @@ defmodule Workflow.Agents do
     conversation = Workflow.Conversation.path(root, id)
     who = %{work: id, step: step.name, role: step.actor}
     prompt = message(step, work, said, snapshot)
-    tools = Enum.map(agent.tools, &@tools[&1]) ++ decide(agent, decided)
+    tools = Enum.map(agent.tools, &@tools[&1]) ++ decide(agent, decided) ++ ask(agent, work)
 
     # A Claude Code agent also has the plugin's MCP servers, as Alloy runs its tools.
     tools =
@@ -388,6 +396,52 @@ defmodule Workflow.Agents do
   end
 
   defp decide(_agent, _decided), do: []
+
+  # The product manager's questions go to the person as a round on the work's
+  # page; the work then waits on its `answers` event (`Workflow.Interview`).
+  defp ask(%{asks: true}, %{"id" => id, "root" => root}) do
+    [
+      Alloy.Tool.inline(
+        name: "ask",
+        description:
+          "Ask the person one round of questions, answered on the work's page. End your " <>
+            "turn after it: the answers come back in your next message.",
+        input_schema: %{
+          type: "object",
+          properties: %{
+            questions: %{
+              type: "array",
+              minItems: 1,
+              items: %{
+                type: "object",
+                properties: %{
+                  title: %{type: "string"},
+                  body: %{type: "string"},
+                  recommended: %{type: "string", description: "The answer a \"yes\" accepts"}
+                },
+                required: ["title", "body", "recommended"]
+              }
+            }
+          },
+          required: ["questions"]
+        },
+        execute: fn %{"questions" => questions}, _context ->
+          case Workflow.Server.call("ask", %{"work" => id, "questions" => questions}) do
+            {:ok, %{"round" => _n} = reply} ->
+              Workflow.Interview.asked(root, id, reply, questions)
+
+              {:ok,
+               "Round #{reply["round"]} is with the person at #{reply["url"]}. End your turn now."}
+
+            refused ->
+              {:error, "The round was not taken: #{inspect(refused)}"}
+          end
+        end
+      )
+    ]
+  end
+
+  defp ask(_agent, _work), do: []
 
   defp outcome({:ok, result}), do: "#{result.status}, #{result.turns} turns"
   defp outcome({:error, result}), do: "failed: #{inspect(result.error)}"

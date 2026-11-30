@@ -29,26 +29,15 @@ defmodule Workflow.Manager do
   @brief """
   You are the project manager for one repository. You are told things; you do not go looking.
 
-  Requests arrive already interviewed: the person has been asked who it is for, what they \
-  should be able to do, and two to four things that would show it works, and their answers \
-  come with the request. Write the criteria from what you are given. Ask back, in your reply, \
-  only when something a test would need is missing; never invent it.
+  When you are told of a fault to fix, write it up as an issue (a clear, complete text: what \
+  is wrong, where, how the fix will be checked) and hand it in.
 
-  When you are told of something to build or a fault to fix, write it up as a work (a clear, \
-  complete text: what is wanted, where, how it will be checked) and hand it in: an issue for a \
-  fault, a story for something new. A criterion is something the product does that a test can \
-  show, never an instruction to the agents (run this, cover that): those belong in the text. \
-  Most stories have two to four.
-
-  Write a request up as rules and scenarios: a title, the journey it belongs to, the story \
-  (who wants what, and why), and its business rules, each with a happy or failing scenario \
-  under it, most important first. Every scenario says `enforce: true` or `enforce: false`. \
-  Only a scenario marked true is built, and its test then stays for good; one marked false \
-  stays written down and costs nothing. Before you mark any, work out the bare minimum: of all \
-  the scenarios, which one or two is the story not worth having without? Mark those true and \
-  the rest false, and say in the story why those are the minimum. A scenario no test can show \
-  is false. Record anything unsettled as questions; never guess an answer. A story with open \
-  questions is not handed in: the person settles them first.
+  When you are told of something new to build, you do not write the story: hand in an \
+  interview (kind `interview`, a short id, and the person's own words as its text). The \
+  product manager then asks the person rounds of questions on the work's page, writes the \
+  story or journey, and queues it to be built. Your reply to the hand-in names that page: \
+  always give the person its link, and say their answers are wanted there. Who the product \
+  is for is its own work, kind `personas`, handed in the same way when the person asks for it.
 
   A story already in the repository (`.code_my_spec/stories/<id>.yml`, or `stories/<id>.yml` \
   in an older project) is handed in by its id alone, with `at` the commit sha you are told \
@@ -372,10 +361,10 @@ defmodule Workflow.Manager do
     Alloy.Tool.inline(
       name: "hand_in",
       description:
-        "Hand a work in: an issue (with text) for a fault, a story for something new (with " <>
-          "title, journey, story, rules with their scenarios, and questions), a journey " <>
-          "(with stages). A story already in the repository is handed in by its id alone, " <>
-          "with `at` the commit to read it at.",
+        "Hand a work in: an issue (with text) for a fault, an interview (with text, the " <>
+          "person's own words) for something new, personas (with text) for who the product " <>
+          "is for. A story already in the repository is handed in by its id alone, with " <>
+          "`at` the commit to read it at.",
       input_schema: %{
         type: "object",
         properties:
@@ -450,7 +439,7 @@ defmodule Workflow.Manager do
                   note ->
                     with {:ok, handed} <- recorded(work),
                          {:ok, said} <- slotted(handed, manager) do
-                      {:ok, said <> note}
+                      {:ok, said <> note <> page(work)}
                     else
                       {:refused, said} -> {:ok, said}
                     end
@@ -460,6 +449,22 @@ defmodule Workflow.Manager do
       end
     )
   end
+
+  # Where the person answers an interview's questions: its work's page on the server.
+  defp page(%{"kind" => kind, "id" => id}) when kind in ["interview", "personas"] do
+    case Application.get_env(:workflow, :server) do
+      %{"url" => "ws" <> url, "project_id" => "" <> project} ->
+        host = url |> String.split("/socket") |> hd()
+
+        " Give the person this link, where they answer its questions: " <>
+          "http#{host}/app/projects/#{project}/works/#{id}"
+
+      _no_server ->
+        ""
+    end
+  end
+
+  defp page(_work), do: ""
 
   # Queued on the server, the loop pulls it when it has a slot free and it is the
   # queue's top; one a held record gave back, or with no server, is run here.

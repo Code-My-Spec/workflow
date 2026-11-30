@@ -28,16 +28,13 @@ defmodule Workflow.Write do
     if path =~ ~r{(^|/)\.code_my_spec/stories/[^/]+\.yml$} do
       story = content |> StoryFile.read() |> StoryFile.with_ids()
 
-      cond do
-        not is_list(story["rules"]) or story["title"] in [nil, ""] ->
-          {:error, "Refused: a story file has a `title:` and `rules:`, each rule with scenarios."}
-
-        refused = StoryFile.enforce_refused(story) ->
-          {:error, refused}
-
-        true ->
+      case refused(story) do
+        nil ->
           yaml = StoryFile.yaml(Map.put(story, "kind", "story"))
           Write.execute(%{input | "content" => yaml}, context)
+
+        why ->
+          {:error, why}
       end
     else
       Write.execute(input, context)
@@ -45,4 +42,14 @@ defmodule Workflow.Write do
   end
 
   def execute(input, context), do: Write.execute(input, context)
+
+  @doc "Why a story (its file's text, or as read) is refused, or nil."
+  @spec refused(String.t() | map()) :: String.t() | nil
+  def refused("" <> content), do: content |> StoryFile.read() |> refused()
+
+  def refused(story) do
+    if is_list(story["rules"]) and story["title"] not in [nil, ""],
+      do: StoryFile.enforce_refused(story),
+      else: "Refused: a story file has a `title:` and `rules:`, each rule with scenarios."
+  end
 end
