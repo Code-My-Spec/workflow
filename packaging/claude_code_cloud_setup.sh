@@ -4,9 +4,8 @@
 # file into the environment's setup-script box. It runs as root on Ubuntu,
 # before Claude starts, and its filesystem result is cached between sessions.
 #
-# It installs Erlang/OTP and Elixir, builds the loop's release from this
-# public repository at a tag, adds the packaged plugin and instructions from
-# the same release, and installs /usr/local/bin/codemyspec-cloud-session, a
+# It clones the loop's Linux release (its own Erlang, the plugin and the
+# instructions) from this public repository, and installs /usr/local/bin/codemyspec-cloud-session, a
 # SessionStart hook that writes the loop's config, signs it in and starts it.
 # Nothing in your repository has to change.
 #
@@ -18,19 +17,14 @@
 # Nothing secret goes in the environment: each session signs in with the
 # device flow, and the person approves it when the session starts.
 #
-# Network: the script downloads from builds.hex.pm, repo.hex.pm and hex.pm,
-# clones from github.com, and the loop dials the server.
-# Allow those hosts, or use Full network access.
+# Network: the script clones from github.com and the loop dials the server.
+# Allow those two hosts, plus whatever your project's own build needs.
 #
 # To pin a version, change WORKFLOW_VERSION below (for example 3.0.28).
 set -euo pipefail
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 ELIXIR_ERL_OPTIONS="+fnu"
-# A cloud session reaches the network through a proxy with its own CA.
-[ -f /root/.ccr/ca-bundle.crt ] && export HEX_CACERTS_PATH=/root/.ccr/ca-bundle.crt
 
 WORKFLOW_VERSION=latest
-OTP_VERSION=29.1.2
-ELIXIR_VERSION=1.20.5
 REPO=https://github.com/Code-My-Spec/workflow
 
 mkdir -p "$HOME/.codemyspec"
@@ -38,69 +32,25 @@ exec > >(tee -a "$HOME/.codemyspec/cloud-setup.log") 2>&1
 trap 'status=$?; echo "ERROR: cloud setup failed at line $LINENO (exit $status); see ~/.codemyspec/cloud-setup.log" >&2; exit "$status"' ERR
 
 export DEBIAN_FRONTEND=noninteractive
-# apt is best effort: a limited network may block the Ubuntu archive.
+# apt is best effort: a limited network may block the Ubuntu archive. The loop
+# runs a project's recipes with `just`.
 apt-get update -qq >/dev/null 2>&1 || true
-apt-get install -y -qq curl ca-certificates git just unzip >/dev/null 2>&1 \
-  || echo "WARN: apt could not install curl, git, just or unzip"
+apt-get install -y -qq git just >/dev/null 2>&1 || echo "WARN: apt could not install git or just"
 
-if [ ! -x /opt/otp/bin/erl ]; then
-  # Install fixes paths up in place: its root must be the unpacked directory.
-  mkdir -p /opt/otp
-  curl -fsSL "https://builds.hex.pm/builds/otp/ubuntu-24.04/OTP-${OTP_VERSION}.tar.gz" \
-    | tar xz -C /opt/otp --strip-components=1
-  (cd /opt/otp && ./Install -minimal /opt/otp >/dev/null)
-fi
-
-if [ ! -x /opt/elixir/bin/elixir ]; then
-  curl -fsSL -o /tmp/elixir.zip "https://builds.hex.pm/builds/elixir/v${ELIXIR_VERSION}-otp-29.zip"
-  mkdir -p /opt/elixir
-  if command -v unzip >/dev/null; then
-    unzip -qo /tmp/elixir.zip -d /opt/elixir
-  else
-    python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
-      /tmp/elixir.zip /opt/elixir
-  fi
-  chmod +x /opt/elixir/bin/*
-fi
-
-# Symlinks, not a profile PATH: hooks inherit Claude's environment, which no
-# login profile touches.
-for b in /opt/otp/bin/* /opt/elixir/bin/*; do ln -sf "$b" /usr/local/bin/; done
-
+# The loop is not built here: Hex could not be reached from a setup script
+# (seen live, twice), and the session's proxy refuses release downloads. Its
+# Linux release, with its own Erlang, the plugin and the instructions, is a
+# git tag that Actions builds for every version.
 if [ ! -x /opt/codemyspec/bin/workflow ]; then
   if [ "$WORKFLOW_VERSION" = latest ]; then
-    # By git: the session's proxy refuses the releases page (403).
-    tag="$(git ls-remote --tags --refs "$REPO" | sed 's#.*refs/tags/##' | grep -E '^v[0-9]' | sort -V | tail -1)"
+    tag="$(git ls-remote --tags --refs "$REPO" 'dist-linux-x64-v*' | sed 's#.*refs/tags/##' | sort -V | tail -1)"
   else
-    tag="v${WORKFLOW_VERSION#v}"
+    tag="dist-linux-x64-v${WORKFLOW_VERSION#v}"
   fi
-  [ -n "$tag" ] || { echo "ERROR: could not find the loop's latest release" >&2; exit 1; }
-
-  src="$(mktemp -d)"
-  # The tag itself is cloned: the release reads its version from it.
-  git clone -q --depth 1 --branch "$tag" "$REPO" "$src"
-  (
-    cd "$src"
-    export MIX_ENV=prod MIX_HOME=/opt/mix HEX_HOME=/opt/hex
-    mix local.hex --force >/dev/null
-    mix local.rebar --force >/dev/null
-    # Seen live: every Hex fetch failed for longer than three quick tries.
-    for i in 1 2 3 4 5 6 7; do
-      mix deps.get --only prod >/dev/null && break
-      [ "$i" = 7 ] && exit 1
-      echo "WARN: mix deps.get failed (attempt $i), retrying"; sleep $((i * 15))
-    done
-    mix release --overwrite --path /opt/codemyspec >/dev/null
-  )
-  rm -rf "$src"
-
-  # The plugin and instructions come from the `dist` branch's tag for this
-  # version, by git: the session's proxy refuses a release's tarball (403).
-  dist="$(mktemp -d)"
-  git clone -q --depth 1 --branch "dist-$tag" "$REPO" "$dist"
-  rm -rf /opt/codemyspec/plugin
-  cp -R "$dist/plugin" "$dist/instructions.md" /opt/codemyspec/
-  rm -rf "$dist"
+  [ -n "$tag" ] || { echo "ERROR: could not find the loop's Linux release" >&2; exit 1; }
+  rm -rf /opt/codemyspec
+  git clone -q --depth 1 --branch "$tag" "$REPO" /opt/codemyspec
+  rm -rf /opt/codemyspec/.git
 fi
 ln -sf /opt/codemyspec/bin/workflow /usr/local/bin/workflow
 # A file can exist and still fail to load; prove the release runs.
