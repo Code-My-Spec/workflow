@@ -17,13 +17,15 @@
 # Nothing secret goes in the environment: each session signs in with the
 # device flow, and the person approves it when the session starts.
 #
-# Network: the script downloads from builds.hex.pm, repo.hex.pm, hex.pm,
-# github.com and objects.githubusercontent.com, and the loop dials the server.
+# Network: the script downloads from builds.hex.pm, repo.hex.pm and hex.pm,
+# clones from github.com, and the loop dials the server.
 # Allow those hosts, or use Full network access.
 #
 # To pin a version, change WORKFLOW_VERSION below (for example 3.0.28).
 set -euo pipefail
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 ELIXIR_ERL_OPTIONS="+fnu"
+# A cloud session reaches the network through a proxy with its own CA.
+[ -f /root/.ccr/ca-bundle.crt ] && export HEX_CACERTS_PATH=/root/.ccr/ca-bundle.crt
 
 WORKFLOW_VERSION=latest
 OTP_VERSION=29.1.2
@@ -81,15 +83,23 @@ if [ ! -x /opt/codemyspec/bin/workflow ]; then
     export MIX_ENV=prod MIX_HOME=/opt/mix HEX_HOME=/opt/hex
     mix local.hex --force >/dev/null
     mix local.rebar --force >/dev/null
-    mix deps.get --only prod >/dev/null
+    # Seen live: every Hex fetch failed once during setup and worked minutes later.
+    for i in 1 2 3; do
+      mix deps.get --only prod >/dev/null && break
+      [ "$i" = 3 ] && exit 1
+      echo "WARN: mix deps.get failed (attempt $i), retrying"; sleep 10
+    done
     mix release --overwrite --path /opt/codemyspec >/dev/null
   )
   rm -rf "$src"
 
-  # The plugin and instructions are plain files, the same on every platform:
-  # take them from the published macOS tarball of the same tag.
-  curl -fsSL "$REPO/releases/download/$tag/codemyspec-darwin-arm64.tar.gz" \
-    | tar xz -C /opt/codemyspec ./plugin ./instructions.md
+  # The plugin and instructions come from the `dist` branch's tag for this
+  # version, by git: the session's proxy refuses a release's tarball (403).
+  dist="$(mktemp -d)"
+  git clone -q --depth 1 --branch "dist-$tag" "$REPO" "$dist"
+  rm -rf /opt/codemyspec/plugin
+  cp -R "$dist/plugin" "$dist/instructions.md" /opt/codemyspec/
+  rm -rf "$dist"
 fi
 ln -sf /opt/codemyspec/bin/workflow /usr/local/bin/workflow
 # A file can exist and still fail to load; prove the release runs.

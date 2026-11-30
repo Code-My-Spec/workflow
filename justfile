@@ -60,6 +60,9 @@ release version app:
     url="https://github.com/$repo/releases/download/$tag/codemyspec-darwin-arm64.tar.gz"
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
+    # The plugin and instructions also go to the `dist` branch, tagged dist-v<version>:
+    # a Claude Code cloud session can clone but cannot download a release's tarball.
+    just --justfile "{{justfile()}}" --working-directory "$PWD" dist "$version" "$tarball"
     git clone -q https://github.com/Code-My-Spec/homebrew-tap.git "$tmp/tap"
     mkdir -p "$tmp/tap/Formula"
     sed -e "s|__URL__|$url|" -e "s|__SHA256__|$sha|" "{{justfile_directory()}}/packaging/codemyspec.rb" > "$tmp/tap/Formula/codemyspec.rb"
@@ -68,3 +71,17 @@ release version app:
     if git -C "$tmp/tap" diff --cached --quiet; then echo "just release: the tap's formula is already $version; nothing to push"; exit 0; fi
     git -C "$tmp/tap" commit -q -m "codemyspec $version"
     git -C "$tmp/tap" push -q
+
+
+# Push the tarball's plugin and instructions to the `dist` branch as tag dist-v<version>.
+dist version tarball:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    git init -q -b dist "$tmp/dist"
+    tar -xzf "{{tarball}}" -C "$tmp/dist" ./plugin ./instructions.md
+    git -C "$tmp/dist" add -A
+    git -C "$tmp/dist" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q -m "codemyspec {{version}}: plugin and instructions"
+    git -C "$tmp/dist" tag "dist-v{{version}}"
+    git -C "$tmp/dist" push -q --force https://github.com/Code-My-Spec/workflow.git dist "dist-v{{version}}"
