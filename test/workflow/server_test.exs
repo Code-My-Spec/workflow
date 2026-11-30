@@ -157,4 +157,18 @@ defmodule Workflow.ServerTest do
     assert_receive {Workflow.Server, {:push, "pushed", %{"commit" => "c1"}}}
     assert_receive {Workflow.Server.Line2, {:push, "pushed", %{"commit" => "c1"}}}
   end
+
+  # Seen live: the server names a round's answers by "event", flat, and the
+  # loop dropped them.
+  test "a round's answers sent flat, named by event, are taken as that event" do
+    import ExUnit.CaptureLog
+    flat = %{"event" => "answers", "work" => "none-such", "round" => 1, "answers" => []}
+
+    log =
+      capture_log(fn ->
+        assert {:ok, nil} = Workflow.Server.handle_message(@topic, "event", flat, nil)
+      end)
+
+    assert log =~ "event answers for none-such"
+  end
 end

@@ -131,6 +131,18 @@ defmodule Workflow.Server do
     {:ok, socket}
   end
 
+  # Seen live: the server sends a round's answers flat, named by "event" not
+  # "name" (`{"event": "answers", "work", "round", "answers"}`), and the clause
+  # above dropped them, so an answered interview sat waiting.
+  def handle_message(topic, "event", %{"work" => _, "event" => "" <> name} = event, socket),
+    do:
+      handle_message(
+        topic,
+        "event",
+        %{"work" => event["work"], "name" => name, "payload" => event},
+        socket
+      )
+
   # A work the server made at hand-in: claimed, then run (`Workflow.Works`).
   def handle_message(_topic, "work", %{"id" => "" <> id, "kind" => "" <> _} = record, socket) do
     Logger.info("[Workflow.Server] work #{id}")
