@@ -37,7 +37,8 @@ defmodule Workflow.Manager do
   product manager then asks the person rounds of questions on the work's page, writes the \
   story or journey, and queues it to be built. Your reply to the hand-in names that page: \
   always give the person its link, and say their answers are wanted there. Who the product \
-  is for is its own work, kind `personas`, handed in the same way when the person asks for it.
+  is for is its own work, kind `personas`, and how it looks and reads is another, kind \
+  `design`: each is handed in the same way when the person asks for it.
 
   A story already in the repository (`.code_my_spec/stories/<id>.yml`, or `stories/<id>.yml` \
   in an older project) is handed in by its id alone, with `at` the commit sha you are told \
@@ -363,7 +364,7 @@ defmodule Workflow.Manager do
       description:
         "Hand a work in: an issue (with text) for a fault, an interview (with text, the " <>
           "person's own words) for something new, personas (with text) for who the product " <>
-          "is for. A story already in the repository is handed in by its id alone, with " <>
+          "is for, design (with text) for how it looks. A story already in the repository is handed in by its id alone, with " <>
           "`at` the commit to read it at.",
       input_schema: %{
         type: "object",
@@ -451,7 +452,7 @@ defmodule Workflow.Manager do
   end
 
   # Where the person answers an interview's questions: its work's page on the server.
-  defp page(%{"kind" => kind, "id" => id}) when kind in ["interview", "personas"] do
+  defp page(%{"kind" => kind, "id" => id}) when kind in ["interview", "personas", "design"] do
     case Application.get_env(:workflow, :server) do
       %{"url" => "ws" <> url, "project_id" => "" <> project} ->
         host = url |> String.split("/socket") |> hd()

@@ -56,10 +56,13 @@ defmodule Workflow.Agents do
     end
   end
 
-  # The product manager, where the settings name none: the coder's Claude Code, on Fable.
-  defp product(%{actor: :product}, work) do
+  # The product manager and the designer, where the settings name none: the
+  # coder's Claude Code, on the model John named for each (2026-11-29).
+  @models %{product: "claude-fable-5-2", designer: "claude-opus-4-7"}
+
+  defp product(%{actor: actor}, work) when is_map_key(@models, actor) do
     with %{"provider" => "claude-code"} = coder <- get_in(work, ["agents", "coder"]),
-         do: Map.put(coder, "model", "claude-fable-5-2")
+         do: Map.put(coder, "model", @models[actor])
   end
 
   defp product(_step, _work), do: nil

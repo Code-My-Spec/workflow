@@ -22,7 +22,8 @@ defmodule Workflow.Run do
     "story" => Workflow.Story,
     "journey" => Workflow.Journey,
     "interview" => Workflow.Interview,
-    "personas" => {Workflow.Interview, "personas"}
+    "personas" => {Workflow.Interview, "personas"},
+    "design" => {Workflow.Interview, "design"}
   }
 
   @doc "The kinds of work there is a template for."

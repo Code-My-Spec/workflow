@@ -47,6 +47,8 @@ defmodule Workflow.InterviewTest do
     assert %{name: "queue", actor: :system} = current(promoted)
     assert current(put_in(promoted, ["h", "queue"], %{"status" => "queued"})) == nil
     assert current(promoted, {Interview, "personas"}) == nil
+    assert current(promoted, {Interview, "design"}) == nil
+    assert %{name: "interview", actor: :designer} = current(%{}, {Interview, "design"})
   end
 
   defp repo(dir) do
@@ -103,5 +105,21 @@ defmodule Workflow.InterviewTest do
 
     assert note =~ ".code_my_spec/stories/s.yml"
     assert note =~ "enforce"
+  end
+
+  test "with no agent named for them, the product manager runs on Fable and the designer on Opus 4.7" do
+    work = %{
+      "root" => ".",
+      "agents" => %{"coder" => %{"provider" => "claude-code", "model" => "x"}}
+    }
+
+    model = fn actor ->
+      {:ok, {_module, config}} = Workflow.Agents.provider(%{actor: actor}, work)
+      inspect(config, limit: :infinity)
+    end
+
+    assert model.(:product) =~ "claude-fable-5-2"
+    assert model.(:designer) =~ "claude-opus-4-7"
+    refute model.(:coder) =~ "claude-opus-4-7"
   end
 end
