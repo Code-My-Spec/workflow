@@ -107,6 +107,26 @@ defmodule Workflow.InterviewTest do
     assert note =~ "enforce"
   end
 
+  test "a story the interview wrote with no enforced scenario is not queued", %{tmp_dir: dir} do
+    path = ".code_my_spec/stories/s.yml"
+    File.mkdir_p!(Path.join(dir, ".code_my_spec/stories"))
+
+    File.write!(Path.join(dir, path), """
+    id: s
+    title: Sign in
+    rules:
+      - rule: A person signs in
+        scenarios:
+          - happy: They sign in
+            enforce: "false"
+    """)
+
+    snapshot = %{head: "h", results: %{"h" => %{"promote" => %{"written" => [path]}}}}
+
+    assert %{"status" => "queued", "note" => "story s: not queued, no scenario is enforced"} =
+             Interview.perform("queue", %{"root" => dir}, snapshot)
+  end
+
   test "with no agent named for them, the product manager runs on Fable and the designer on Opus 4.7" do
     work = %{
       "root" => ".",

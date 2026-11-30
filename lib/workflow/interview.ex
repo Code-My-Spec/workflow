@@ -74,16 +74,28 @@ defmodule Workflow.Interview do
 
   # Each story and journey the interview wrote, at the back of the server's
   # queue by its id: the server reads its file when a loop pulls it.
-  def perform("queue", _work, snapshot) do
+  def perform("queue", work, snapshot) do
     queued =
       for path <- Parts.found(snapshot, "promote")["written"] || [],
           [_, _, folder, id] = Regex.run(@files, path) do
         kind = if folder == "stories", do: "story", else: "journey"
-        "#{kind} #{id}: #{inspect(Workflow.Works.hand_in(%{"kind" => kind, "id" => id}))}"
+
+        # Seen live: four stories with no enforced scenario were queued, and each
+        # stopped at its first step for having no criteria.
+        if kind == "story" and unbuilt?(work["root"], path),
+          do: "story #{id}: not queued, no scenario is enforced",
+          else: "#{kind} #{id}: #{inspect(Workflow.Works.hand_in(%{"kind" => kind, "id" => id}))}"
       end
 
     Workflow.Run.next_in_slot()
     %{"status" => "queued", "note" => Enum.join(queued, ", ")}
+  end
+
+  defp unbuilt?(root, path) do
+    case File.read(Path.join(root || "", path)) do
+      {:ok, yml} -> Workflow.StoryFile.criteria(Workflow.StoryFile.read(yml)) in [nil, []]
+      {:error, _gone} -> false
+    end
   end
 
   @doc "The round `questions` were asked as, kept with the work's results."
