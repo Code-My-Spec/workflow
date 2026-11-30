@@ -12,7 +12,8 @@
 #
 # Environment variables (set them in the environment, not here; they are not
 # visible to this script, only to the session hook):
-#   CMS_PROJECT_ID    the project's id on the server (required)
+#   CMS_PROJECT_ID    the project's id on the server; only needed where the
+#                     checkout's .code_my_spec/config.yml has no project_id
 #   CMS_SERVER_URL    default wss://codemyspec.com/socket/websocket
 # Nothing secret goes in the environment: each session signs in with the
 # device flow, and the person approves it when the session starts.
@@ -68,8 +69,8 @@ for b in /opt/otp/bin/* /opt/elixir/bin/*; do ln -sf "$b" /usr/local/bin/; done
 
 if [ ! -x /opt/codemyspec/bin/workflow ]; then
   if [ "$WORKFLOW_VERSION" = latest ]; then
-    # The latest release's page redirects to .../tag/v<version>.
-    tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO/releases/latest" | sed 's#.*/tag/##')"
+    # By git: the session's proxy refuses the releases page (403).
+    tag="$(git ls-remote --tags --refs "$REPO" | sed 's#.*refs/tags/##' | grep -E '^v[0-9]' | sort -V | tail -1)"
   else
     tag="v${WORKFLOW_VERSION#v}"
   fi
@@ -83,11 +84,11 @@ if [ ! -x /opt/codemyspec/bin/workflow ]; then
     export MIX_ENV=prod MIX_HOME=/opt/mix HEX_HOME=/opt/hex
     mix local.hex --force >/dev/null
     mix local.rebar --force >/dev/null
-    # Seen live: every Hex fetch failed once during setup and worked minutes later.
-    for i in 1 2 3; do
+    # Seen live: every Hex fetch failed for longer than three quick tries.
+    for i in 1 2 3 4 5 6 7; do
       mix deps.get --only prod >/dev/null && break
-      [ "$i" = 3 ] && exit 1
-      echo "WARN: mix deps.get failed (attempt $i), retrying"; sleep 10
+      [ "$i" = 7 ] && exit 1
+      echo "WARN: mix deps.get failed (attempt $i), retrying"; sleep $((i * 15))
     done
     mix release --overwrite --path /opt/codemyspec >/dev/null
   )
@@ -126,12 +127,14 @@ say() {  # the hook's result for the agent
 }
 
 [ -x /opt/codemyspec/bin/workflow ] || say "The CodeMySpec loop is NOT installed: the environment's setup script did not finish. Tell the user; details are in ~/.codemyspec/cloud-setup.log."
-[ -n "${CMS_PROJECT_ID:-}" ] || say "The CodeMySpec loop is NOT started: the environment has no CMS_PROJECT_ID. Tell the user to set it in the cloud environment's variables to their project's id."
+# The project's id: the environment's, else the checkout's own config.
+project="${CMS_PROJECT_ID:-$(sed -n 's/^project_id:[[:space:]]*//p' "$root/.code_my_spec/config.yml" 2>/dev/null | tr -d "\"'" | head -1)}"
+[ -n "$project" ] || say "The CodeMySpec loop is NOT started: the checkout has no project_id in .code_my_spec/config.yml and the environment has no CMS_PROJECT_ID. Tell the user to set one."
 
 start() { (cd "$root" && setsid nohup workflow start >>"$state/loop.out" 2>&1 </dev/null &); }
 
 # Never overwrites a config that is already there.
-(cd "$root" && workflow init --repo "$root" --server "$server" --project "$CMS_PROJECT_ID") >>"$log" 2>&1 || true
+(cd "$root" && workflow init --repo "$root" --server "$server" --project "$project") >>"$log" 2>&1 || true
 
 if workflow pid >/dev/null 2>&1; then
   say "The CodeMySpec loop is already running for $root."
