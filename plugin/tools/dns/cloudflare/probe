@@ -1,0 +1,10 @@
+#!/usr/bin/env elixir
+# Whether <environment>'s A record in Cloudflare is right. Reads only.
+#
+#   probe <environment> zone=<zone> address=<ip> [host=<name>] [ttl=<seconds>]
+#
+# Calls Cloudflare itself with CLOUDFLARE_API_TOKEN from the environment, and
+# never prints it. One JSON event per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/dns.exs", __DIR__)
+Devops.Dns.run(:probe, System.argv())
