@@ -47,8 +47,8 @@ defmodule Workflow.InterviewTest do
     assert %{name: "queue", actor: :system} = current(promoted)
     assert current(put_in(promoted, ["h", "queue"], %{"status" => "queued"})) == nil
     assert current(promoted, {Interview, "personas"}) == nil
-    assert current(promoted, {Interview, "design"}) == nil
-    assert %{name: "interview", actor: :designer} = current(%{}, {Interview, "design"})
+    assert current(promoted, {Interview, "design-system"}) == nil
+    assert %{name: "interview", actor: :designer} = current(%{}, {Interview, "design-system"})
   end
 
   defp repo(dir) do
