@@ -130,11 +130,32 @@ defmodule Workflow.Works do
     |> then(&work(Map.merge(record, %{"subject" => &1, "content" => nil})))
   end
 
-  def work(%{"kind" => kind, "id" => id} = record) do
-    here =
-      (Workflow.Manager.configured() || %{})
-      |> Map.take(["repo", "project", "agents"])
-      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  # Seen live: a journey pulled a second after its interview pushed it came with
+  # no content (the server's copy of main is a webhook behind) and stopped for
+  # having no stages. The main copy here already has the file.
+  def work(%{"kind" => kind} = record) when kind in ["story", "journey"] do
+    here = here()
+
+    with true <- record["subject"] in [nil, %{}],
+         "" <> repo <- here["repo"],
+         path = Workflow.StoryFile.located(Map.merge(record, here), repo),
+         {:ok, content} <- File.read(Path.join(repo, path)) do
+      work(%{"subject" => nil} |> Map.merge(record) |> Map.put("content", content))
+    else
+      _unread -> plain(record)
+    end
+  end
+
+  def work(record), do: plain(record)
+
+  defp here do
+    (Workflow.Manager.configured() || %{})
+    |> Map.take(["repo", "project", "agents"])
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  defp plain(%{"kind" => kind, "id" => id} = record) do
+    here = here()
 
     work = (record["subject"] || %{}) |> Map.drop(@local) |> Map.merge(here)
     work = Map.merge(work, %{"kind" => kind, "id" => id})
