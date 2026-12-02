@@ -858,18 +858,28 @@ defmodule Workflow.Manager do
   defp look(manager) do
     Alloy.Tool.inline(
       name: "look",
-      description: "Where a work is, with nothing run: its step, its note, and why it stopped.",
+      description:
+        "Where a work is, with nothing run: its step, its note, and why it stopped. With no id: " <>
+          "the project's whole queue from the server, every unfinished work with its status " <>
+          "(queued, held, running, parked) and what it waits on.",
       input_schema: %{
         type: "object",
         properties: %{id: %{type: "string"}, kind: %{type: "string", enum: Run.kinds()}},
-        required: ["id", "kind"]
+        required: []
       },
-      execute: fn %{"id" => id, "kind" => kind}, _context ->
-        case checkout(manager, id) &&
-               Run.look(%{"id" => id, "kind" => kind, "root" => root(manager, id)}) do
-          %{} = seen -> {:ok, Jason.encode!(seen)}
-          _none -> {:ok, absent(manager, kind, id)}
-        end
+      execute: fn
+        %{"id" => id, "kind" => kind}, _context ->
+          case checkout(manager, id) &&
+                 Run.look(%{"id" => id, "kind" => kind, "root" => root(manager, id)}) do
+            %{} = seen -> {:ok, Jason.encode!(seen)}
+            _none -> {:ok, absent(manager, kind, id)}
+          end
+
+        _whole_queue, _context ->
+          case Workflow.Server.call("queue", %{}) do
+            {:ok, %{"works" => works}} -> {:ok, Jason.encode!(works)}
+            other -> {:ok, "The server's queue could not be read: #{inspect(other)}"}
+          end
       end
     )
   end

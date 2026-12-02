@@ -824,6 +824,10 @@ defmodule Workflow.ManagerTest do
 
     assert {:ok, seen} = tool.("look").execute.(%{"id" => "i1", "kind" => "issue"}, %{})
     assert %{"log" => ^log, "working" => true} = Jason.decode!(seen)
+
+    # With no id it asks the server for the whole queue; with no server it says so.
+    assert {:ok, queue} = tool.("look").execute.(%{}, %{})
+    assert queue =~ "queue could not be read"
   end
 
   test "hand-in-outlives-copy-setup: a hand-in whose copy-setup outlasts the tool timeout answers at once, is in flight, and the work goes on to its next step",
