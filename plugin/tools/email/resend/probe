@@ -1,0 +1,11 @@
+#!/usr/bin/env elixir
+# Whether <environment>'s sending domain exists in Resend and is verified, with
+# the DNS records Resend asks for. Reads only.
+#
+#   probe <environment> zone=<zone> | domain=<name>
+#
+# Calls Resend itself with RESEND_API_KEY from the environment, and never
+# prints it. One JSON event per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/email.exs", __DIR__)
+Devops.Email.run(:probe, System.argv())
