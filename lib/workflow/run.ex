@@ -899,8 +899,13 @@ defmodule Workflow.Run do
   # ci event stays, so the event finds it. One still in flight here is dropped
   # by the loop: it has ended, stopped.
   defp resumed_in_flight(work) do
-    with {_step, agent} when agent not in ["started", "waiting"] <- start(work),
-         do: unfly(work, {"stopped", nil})
+    case start(work) do
+      {_step, agent} when agent in ["started", "waiting"] -> :ok
+      # Seen live: a work waiting on a round's answers was reported stopped by a
+      # restart and left the server's queue. It stays, so its event finds it.
+      {%{actor: :external}, _none} -> :ok
+      _ended -> unfly(work, {"stopped", nil})
+    end
   end
 
   # How many of the works whose agent was at work get it back now: the slots

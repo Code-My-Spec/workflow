@@ -215,4 +215,27 @@ defmodule Workflow.ALandedWorkResumesWaitingOnCiTest do
                nil
              )
   end
+
+  test "a work waiting on a round's answers is still in flight after a restart, and nothing is run",
+       %{work: %{"root" => root}, in_flight: file} do
+    waiting = Path.join(Path.dirname(file), "w1.json")
+
+    :ok =
+      Workflow.Interview.asked(root, "w1", %{"round" => 1, "url" => "u"}, [%{"title" => "Who?"}])
+
+    File.mkdir_p!(Path.dirname(waiting))
+
+    File.write!(
+      waiting,
+      Jason.encode!(%{"kind" => "interview", "id" => "w1", "root" => root, "parked" => true})
+    )
+
+    capture_log(fn ->
+      assert Workflow.Run.resume() == :ok
+      Workflow.Settled.idle()
+    end)
+
+    assert File.exists?(waiting), "the work waiting on its answers is no longer in flight"
+    refute_received {:agent, _step, _note}
+  end
 end
