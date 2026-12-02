@@ -74,10 +74,30 @@ defmodule Workflow.Steps do
   # A person's decision: done once its event is recorded, unless it rejects.
   def status(%{kind: "wait"} = step, snapshot) do
     case found(snapshot, step.name) do
-      %{"status" => "reject", "note" => note} -> back(step, "reject", %{note: note})
-      %{} -> :done
-      nil -> %{note: step[:note] || "Waiting on the owner's decision."}
+      %{"status" => "reject", "note" => note} ->
+        back(step, "reject", %{note: note})
+
+      %{} ->
+        :done
+
+      nil ->
+        %{
+          note:
+            Enum.join(
+              [step[:note] || "Waiting on the owner's decision." | handed(snapshot)],
+              "\n\n"
+            )
+        }
     end
+  end
+
+  # Seen live: the server reads the page's name from what was handed in, and the
+  # report at the owner's step carried only the waiting note, so it found none.
+  defp handed(snapshot) do
+    with %{"step" => by} <- found(snapshot, "by"),
+         %{"note" => "" <> note} <- found(snapshot, by),
+         do: [note],
+         else: (_none -> [])
   end
 
   @impl true

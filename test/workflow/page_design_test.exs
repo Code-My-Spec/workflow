@@ -28,9 +28,16 @@ defmodule Workflow.PageDesignTest do
     passed = %{"design" => %{"status" => "pass"}}
     assert %{name: "certify", actor: :system} = current(1, passed, answered)
 
-    certified = Map.put(passed, "certify", %{"status" => "passed"})
+    certified =
+      Map.merge(passed, %{
+        "certify" => %{"status" => "passed"},
+        "design" => %{"status" => "pass", "note" => "Design-Pass: lib/home.ex"},
+        "by" => %{"step" => "design"}
+      })
+
     assert %{name: "approve", actor: :owner, note: note} = current(1, certified, answered)
     assert note =~ "before and after"
+    assert note =~ "Design-Pass: lib/home.ex"
 
     approved = Map.put(certified, "approve", %{"status" => "approve"})
     assert %{name: "promote"} = current(1, approved, answered)
