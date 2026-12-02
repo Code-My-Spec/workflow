@@ -771,8 +771,23 @@ defmodule Workflow.Run do
 
   defp left(work, %{actor: :external} = step), do: parked(work, step)
 
+  defp written(%{"root" => root, "id" => id}) do
+    with %{head: head, results: results} <- Checkout.snapshot(root, id),
+         [_ | _] = written <- get_in(results, [head, "promote", "written"]) do
+      written
+    else
+      _none -> []
+    end
+  end
+
   defp left(%{"id" => id} = work, left) do
+    # Read before the work ends, handed in after: its checkout goes as it lands.
+    written = if is_nil(left), do: written(work), else: []
     land(work, landed(left), if(is_nil(left), do: {"done", nil}))
+
+    if written != [],
+      do: Logger.info("[Workflow #{id}] queued: " <> Workflow.Interview.queue(work, written))
+
     if is_nil(left), do: Agents.forget(id)
     Logger.info("[Workflow #{id}] left on #{(is_map(left) && left.name) || "done"}")
   end

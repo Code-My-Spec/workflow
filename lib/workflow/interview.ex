@@ -53,9 +53,6 @@ defmodule Workflow.Interview do
     end
   end
 
-  def status(%{name: "queue"}, snapshot),
-    do: if(Parts.found(snapshot, "queue"), do: :done, else: %{})
-
   @impl true
   def perform("promote", %{"root" => root, "id" => id}, snapshot) do
     written = written(root, snapshot[:main])
@@ -72,23 +69,27 @@ defmodule Workflow.Interview do
     end
   end
 
-  # Each story and journey the interview wrote, at the back of the server's
-  # queue by its id: the server reads its file when a loop pulls it.
-  def perform("queue", work, snapshot) do
+  @doc """
+  Hands in each story and journey among `written`, at the back of the server's
+  queue by its id. Called once the interview has ended. Seen live: handed in
+  from a step of the interview, a story of the interview's own id was refused
+  as unfinished, and the step said queued.
+  """
+  def queue(work, written) do
     queued =
-      for path <- Parts.found(snapshot, "promote")["written"] || [],
+      for path <- written,
           [_, _, folder, id] = Regex.run(@files, path) do
         kind = if folder == "stories", do: "story", else: "journey"
 
         # Seen live: four stories with no enforced scenario were queued, and each
         # stopped at its first step for having no criteria.
-        if kind == "story" and unbuilt?(work["root"], path),
+        if kind == "story" and unbuilt?(work["repo"] || work["root"], path),
           do: "story #{id}: not queued, no scenario is enforced",
           else: "#{kind} #{id}: #{inspect(Workflow.Works.hand_in(%{"kind" => kind, "id" => id}))}"
       end
 
     Workflow.Run.next_in_slot()
-    %{"status" => "queued", "note" => Enum.join(queued, ", ")}
+    Enum.join(queued, ", ")
   end
 
   defp unbuilt?(root, path) do

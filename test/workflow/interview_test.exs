@@ -36,7 +36,7 @@ defmodule Workflow.InterviewTest do
     assert note =~ "Answer: Renters"
   end
 
-  test "passed with every round answered it is promoted, then queued, then done; personas end at promote" do
+  test "passed with every round answered it is promoted, then done; personas end at promote" do
     passed = %{"rounds" => [asked(1, [])], "h" => %{"interview" => %{"status" => "pass"}}}
     assert %{name: "promote", actor: :system} = current(passed)
 
@@ -44,8 +44,7 @@ defmodule Workflow.InterviewTest do
     assert %{name: "interview", note: "no enforce"} = current(refused)
 
     promoted = put_in(passed, ["h", "promote"], %{"status" => "promoted"})
-    assert %{name: "queue", actor: :system} = current(promoted)
-    assert current(put_in(promoted, ["h", "queue"], %{"status" => "queued"})) == nil
+    assert current(promoted) == nil
     assert current(promoted, {Interview, "personas"}) == nil
     assert current(promoted, {Interview, "design-system"}) == nil
     assert %{name: "interview", actor: :designer} = current(%{}, {Interview, "design-system"})
@@ -121,10 +120,8 @@ defmodule Workflow.InterviewTest do
             enforce: "false"
     """)
 
-    snapshot = %{head: "h", results: %{"h" => %{"promote" => %{"written" => [path]}}}}
-
-    assert %{"status" => "queued", "note" => "story s: not queued, no scenario is enforced"} =
-             Interview.perform("queue", %{"root" => dir}, snapshot)
+    assert Interview.queue(%{"root" => dir}, [path]) ==
+             "story s: not queued, no scenario is enforced"
   end
 
   test "with no agent named for them, the product manager runs on Fable and the designer on Opus 4.7" do

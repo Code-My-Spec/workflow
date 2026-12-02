@@ -920,7 +920,13 @@ defmodule Workflow.RouterTest do
     assert queued =~ "at the cap of 0"
 
     # Arguments a tool cannot take are an error result, and the service keeps answering.
-    assert %{"result" => %{"isError" => true}} = call_tool("/mcp/manager", 6, "look", %{})
+    # With no id, look asks the server for the whole queue; this loop has no server.
+    assert %{
+             "result" => %{
+               "content" => [%{"text" => "The server's queue could not be read" <> _}]
+             }
+           } =
+             call_tool("/mcp/manager", 6, "look", %{})
   end
 
   test "tell: on POST /mcp/manager the manager's tell keeps what is said for a running work's next turn, and says plainly when there is no such work",
