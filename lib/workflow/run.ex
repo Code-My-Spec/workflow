@@ -719,7 +719,7 @@ defmodule Workflow.Run do
     if decided != %{}, do: Checkout.record(root, id, step.name, decided)
     # A turn on `work`, or an interview's own step, was given any rejection note
     # still owed: it is answered.
-    if step.name in ["work", "interview"], do: Checkout.answered(root, id)
+    if step.name in ["work", "interview", "design"], do: Checkout.answered(root, id)
     # Whose commit the tree is, and the commits before the turn that made it, for a
     # template that reads a result by who made it.
     Checkout.record(root, id, "by", %{"step" => step.name, "at" => Checkout.now(), "from" => from})

@@ -13,14 +13,19 @@ defmodule Workflow.PageDesignTest do
         results: %{"h" => found, "rounds" => rounds}
       })
 
-  test "a page design is one designer: a round, the edit, the checks, the owner's decision, then main" do
+  test "a page design is one designer: a round, then the design step for the edit, the checks, the owner's decision, then main" do
     assert %{name: "interview", actor: :designer} = current(0, %{}, [])
     assert %{name: "answers"} = current(0, %{}, [@round])
 
     answered = [Map.put(@round, "answers", [])]
-    assert %{name: "interview"} = current(0, %{}, answered)
+    assert %{name: "design", actor: :designer, note: note} = current(0, %{}, answered)
+    assert note =~ "The person answered"
 
-    passed = %{"interview" => %{"status" => "pass"}}
+    # A pass begun before the step had its own name passed as `interview`.
+    old = %{"interview" => %{"status" => "pass"}}
+    assert %{name: "certify"} = current(1, old, answered)
+
+    passed = %{"design" => %{"status" => "pass"}}
     assert %{name: "certify", actor: :system} = current(1, passed, answered)
 
     certified = Map.put(passed, "certify", %{"status" => "passed"})
@@ -33,12 +38,12 @@ defmodule Workflow.PageDesignTest do
 
   test "a failed check and the owner's rejection both go back to the designer with what was said" do
     answered = [Map.put(@round, "answers", [])]
-    passed = %{"interview" => %{"status" => "pass"}}
+    passed = %{"design" => %{"status" => "pass"}}
 
     failed =
       Map.put(passed, "certify", %{"status" => "failed", "note" => "a colour set in the page"})
 
-    assert %{name: "interview", note: "a colour set in the page"} = current(1, failed, answered)
+    assert %{name: "design", note: "a colour set in the page"} = current(1, failed, answered)
 
     rejected =
       Map.merge(passed, %{
@@ -46,6 +51,6 @@ defmodule Workflow.PageDesignTest do
         "approve" => %{"status" => "reject", "note" => "too cramped on a phone"}
       })
 
-    assert %{name: "interview", note: "too cramped on a phone"} = current(1, rejected, answered)
+    assert %{name: "design", note: "too cramped on a phone"} = current(1, rejected, answered)
   end
 end

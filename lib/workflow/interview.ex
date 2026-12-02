@@ -23,18 +23,42 @@ defmodule Workflow.Interview do
   def steps, do: Workflow.Workflows.steps!("interview")
 
   @impl true
-  def status(%{name: "interview"}, snapshot) do
+  def status(%{name: "interview"} = step, snapshot) do
     rounds = rounds(snapshot)
 
     cond do
       open(rounds) -> :done
-      # Seen live: main was merged in after a rejection, and the designer, asked
-      # afresh at the new tree, never saw it. Kept under no tree, it is owed first.
+      # An agent that only asks (a page design's): done once its round is asked.
+      not is_map_key(step[:agent] || %{}, :decides) and rounds != [] -> :done
       rejected = get_in(snapshot, [:results, "rejected"]) -> %{note: rejected(rejected)}
       Parts.found(snapshot, "interview")["status"] == "pass" -> :done
       true -> %{note: note(rounds)}
     end
   end
+
+  # The work itself, once the round is answered, where a kind keeps it apart
+  # from the asking. Seen live: main was merged in after a rejection, and the
+  # designer, asked afresh at the new tree, never saw it: kept under no tree, it
+  # is owed first.
+  def status(%{name: "design"}, snapshot) do
+    cond do
+      rejected = get_in(snapshot, [:results, "rejected"]) ->
+        %{note: rejected(rejected)}
+
+      # A work begun before the step had a name of its own passed as `interview`.
+      passed?(snapshot, "design") or passed?(snapshot, "interview") ->
+        :done
+
+      true ->
+        %{
+          note:
+            answers(rounds(snapshot)) <>
+              "\n\nDo the work, commit it, and call `decide` with pass."
+        }
+    end
+  end
+
+  defp passed?(snapshot, step), do: Parts.found(snapshot, step)["status"] == "pass"
 
   # An open round blocks the work whatever the product manager decided.
   def status(%{name: "answers"}, snapshot) do
@@ -138,17 +162,20 @@ defmodule Workflow.Interview do
       "The person rejected what you handed in. What they said:\n\n#{note}\n\n" <>
         "Change the work to answer that, commit it, and call `decide` with pass."
 
-  defp note([]), do: "Interview the person about this. Ask your first round with `ask`."
-
-  defp note(rounds) do
+  defp answers(rounds) do
     said =
       for round <- rounds, {q, i} <- Enum.with_index(round["questions"], 1) do
         answer = Enum.at(round["answers"], i - 1)["answer"]
         "Round #{round["round"]}, #{i}. #{q["title"]}\n#{q["body"]}\nAnswer: #{answer}"
       end
 
-    "The person answered. Every round so far:\n\n" <>
-      Enum.join(said, "\n\n") <>
+    "The person answered. Every round so far:\n\n" <> Enum.join(said, "\n\n")
+  end
+
+  defp note([]), do: "Interview the person about this. Ask your first round with `ask`."
+
+  defp note(rounds) do
+    answers(rounds) <>
       "\n\nAsk the next round with `ask`, or, with nothing left assumed, write the file, " <>
       "commit it, and call `decide` with pass."
   end
