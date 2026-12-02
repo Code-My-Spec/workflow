@@ -1,0 +1,60 @@
+#!/usr/bin/env elixir
+# Re-provisions <environment>, a hosted environment of this project. The
+# hosting is the server's own step (HostedDev.host: place, provision, deploy);
+# this only calls it.
+#
+#   apply <environment> [<hostname>]
+#
+# <hostname>, when given, is a hostname of the project's own to serve the
+# environment on as well (e.g. dev.example.com); without it the placement's
+# custom hostname is left as it is.
+#
+# Calls POST /api/devops/host, which runs only for the caller's own project.
+# One JSON event per line: start, then pass or fail; exit 0 pass, 1 fail, 2 usage. The token is
+# the one lib/server_call.exs reads (CMS_TOKEN or CMS_DEPLOY_KEY) and is
+# never printed.
+
+Code.require_file("../../lib/server_call.exs", __DIR__)
+
+alias Devops.ServerCall
+
+tool = "host/apply"
+usage = "usage: apply <environment> [<hostname>]"
+
+request =
+  case ServerCall.args(System.argv()) do
+    {:ok, environment, %{"words" => []} = settings} when map_size(settings) == 1 ->
+      {:ok, environment, %{"environment" => environment}}
+
+    {:ok, environment, %{"words" => [hostname]} = settings}
+    when map_size(settings) == 1 and hostname != "" ->
+      {:ok, environment, %{"environment" => environment, "hostname" => hostname}}
+
+    _ ->
+      :usage
+  end
+
+case request do
+  {:ok, environment, body} ->
+    ServerCall.emit("start", Map.put(body, "tool", tool))
+
+    case ServerCall.post("/api/devops/host", body) do
+      {:ok, data} ->
+        ServerCall.finish(:pass, %{
+          "tool" => tool,
+          "environment" => environment,
+          "message" => data["message"] || "#{environment} re-provisioned",
+          "facts" =>
+            Map.merge(Map.take(body, ["hostname"]), %{
+              "environment" => environment,
+              "state" => data["state"]
+            })
+        })
+
+      {:error, text} ->
+        ServerCall.finish(:fail, %{"tool" => tool, "environment" => environment, "message" => text})
+    end
+
+  :usage ->
+    ServerCall.finish(:usage, %{"tool" => tool, "message" => usage})
+end
