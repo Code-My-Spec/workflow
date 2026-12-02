@@ -837,7 +837,7 @@ defmodule Workflow.Checkout do
 
     if status == 0,
       do: %{"status" => "passed", "dir" => target},
-      else: %{"status" => "failed", "note" => String.slice(output, -4000, 4000), "dir" => target}
+      else: %{"status" => "failed", "note" => note(output), "dir" => target}
   end
 
   # What a recipe the loop runs is given: the call's own `env`, and the plugin's
@@ -1044,6 +1044,11 @@ defmodule Workflow.Checkout do
 
     :ok
   end
+
+  # Seen live: a check printed a byte that is no text, the note could not be
+  # written, and the work fell out of the loop.
+  @doc false
+  def note(output), do: output |> String.replace_invalid() |> String.slice(-4000, 4000)
 
   defp pushed(main_copy, remote, branch, commit, id) do
     with {:ok, _out} = ok <- remote_git(main_copy, ["push", remote, "HEAD:" <> branch]) do

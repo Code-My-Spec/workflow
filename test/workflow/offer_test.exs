@@ -34,4 +34,8 @@ defmodule Workflow.OfferTest do
     assert git.(remote, ~w(rev-parse refs/heads/page-design/p1)) ==
              git.(work, ~w(rev-parse HEAD))
   end
+
+  test "a failed check's note is text even when its output is not" do
+    assert Jason.encode!(Workflow.Checkout.note(<<"ok ", 0xB7, " end">>)) =~ "end"
+  end
 end
