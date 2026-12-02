@@ -876,8 +876,8 @@ defmodule Workflow.Manager do
           end
 
         _whole_queue, _context ->
-          case Workflow.Server.call("queue", %{}) do
-            {:ok, %{"works" => works}} -> {:ok, Jason.encode!(works)}
+          case Workflow.Server.call("list_queue", %{}) do
+            {:ok, %{"entries" => entries}} -> {:ok, Jason.encode!(entries)}
             other -> {:ok, "The server's queue could not be read: #{inspect(other)}"}
           end
       end
