@@ -35,7 +35,7 @@ package app="":
     cp -R "{{app}}/plugins/phoenix" _build/prod/rel/workflow/plugin
     cp "{{app}}/plugins/claude/directory/skills/interview/SKILL.md" _build/prod/rel/workflow/instructions.md
     tar -C _build/prod/rel/workflow -czf _build/codemyspec-darwin-arm64.tar.gz .
-    @echo "tarball: {{justfile_directory()}}/_build/codemyspec-darwin-arm64.tar.gz"
+    @echo "tarball: $PWD/_build/codemyspec-darwin-arm64.tar.gz"
     @shasum -a 256 _build/codemyspec-darwin-arm64.tar.gz | cut -d ' ' -f 1 | sed 's/^/sha256: /'
 
 # Publish the commit tagged v<version> as the brew release: package it with `app`,
