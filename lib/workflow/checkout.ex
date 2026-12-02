@@ -820,7 +820,6 @@ defmodule Workflow.Checkout do
     project = Path.join(root, dir || ".")
     started = System.monotonic_time(:millisecond)
     File.mkdir_p!(target)
-    before = context && Workflow.Upload.evidence(project)
 
     {output, status} =
       cmd("just", args ++ [target],
@@ -829,7 +828,7 @@ defmodule Workflow.Checkout do
         env: recipe_env(Workflow.Upload.env(context) ++ env)
       )
 
-    if context, do: Workflow.Upload.upload(project, before)
+    if context, do: Workflow.Upload.upload(project)
 
     took_ms = System.monotonic_time(:millisecond) - started
     line = "just #{Enum.join(args, " ")}: exit #{status} in #{took_ms}ms"

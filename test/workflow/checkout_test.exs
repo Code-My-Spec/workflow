@@ -733,7 +733,8 @@ defmodule Workflow.CheckoutTest do
     assert uuid =~ ~r/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
     assert_received {:presign, %{"project_id" => "p1", "files" => files}}
-    assert Enum.sort(files) == ["exunit.sarif", "g1/shot.png"]
+    # What an earlier step left (a designer's pictures) is sent with it.
+    assert Enum.sort(files) == ["exunit.sarif", "g1/shot.png", "old.sarif"]
     assert_received {:put, "https://up.example/exunit.sarif", put}
     assert put[:body] == "{\"runs\": []}"
     refute Keyword.has_key?(put, :auth)
@@ -742,7 +743,7 @@ defmodule Workflow.CheckoutTest do
 
     refute File.exists?(Path.join(evidence, "exunit.sarif"))
     refute File.exists?(Path.join(evidence, "g1"))
-    assert File.exists?(Path.join(evidence, "old.sarif"))
+    refute File.exists?(Path.join(evidence, "old.sarif"))
   end
 
   test "loop-waits-on-evidence: criterion 6 - with no server, or one that never answers, the verdict is the recipe's exit and the evidence is kept",

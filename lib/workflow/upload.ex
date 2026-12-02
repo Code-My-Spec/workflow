@@ -32,14 +32,14 @@ defmodule Workflow.Upload do
         do: Path.relative_to(path, dir)
   end
 
-  @doc "Sends the evidence in `project` that is not in `before`, then deletes it. Always `:ok`."
-  @spec upload(String.t(), [String.t()]) :: :ok
-  def upload(project, before) do
-    dir = folder(project)
-
-    case evidence(project) -- before do
+  # Seen live: the pictures a designer kept before certify ran were never sent,
+  # and the work's page showed none.
+  @doc "Sends the evidence in `project`, whichever step left it, then deletes it. Always `:ok`."
+  @spec upload(String.t()) :: :ok
+  def upload(project) do
+    case evidence(project) do
       [] -> :ok
-      files -> send_files(dir, files)
+      files -> send_files(folder(project), files)
     end
   end
 
