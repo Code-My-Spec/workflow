@@ -18,7 +18,7 @@ defmodule Workflow.Run do
   alias Workflow.Checkout
 
   @templates %{
-    "issue" => Workflow.Issue,
+    "issue" => {Workflow.Steps, "issue"},
     "story" => Workflow.Story,
     "journey" => Workflow.Journey,
     "interview" => Workflow.Interview,

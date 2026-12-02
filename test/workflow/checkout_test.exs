@@ -505,7 +505,11 @@ defmodule Workflow.CheckoutTest do
     assert git.(main, ["status", "--porcelain"]) == ""
 
     snapshot = %{head: "h", main: "main", results: %{"h" => %{"promote" => result}}}
-    assert Workflow.Issue.status(%{name: "promote"}, snapshot) == :done
+
+    assert Workflow.Steps.status(
+             %{kind: "merge", name: "promote", on: %{"refused" => "fix", "conflicted" => "fix"}},
+             snapshot
+           ) == :done
   end
 
   test "build-cop: criterion 3 - a remote that cannot be reached tells the manager once with git's output, and nothing loops",
@@ -824,7 +828,7 @@ defmodule Workflow.CheckoutTest do
 
     # Landed as the loop lands an issue: its promote step.
     assert %{"status" => "promoted"} =
-             Workflow.Issue.perform("promote", %{"root" => work, "id" => "w1"}, %{main_copy: main})
+             Workflow.Steps.perform("promote", %{"root" => work, "id" => "w1"}, %{main_copy: main})
 
     head = git.(main, ["rev-parse", "HEAD"])
 

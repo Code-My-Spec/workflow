@@ -100,7 +100,16 @@ defmodule Workflow.MainCopyFollowsRemoteTest do
     assert git(main, ["status", "--porcelain"]) == ""
 
     snapshot = %{head: "h", main: "main", results: %{"h" => %{"promote" => result}}}
-    assert {:to, "fix", %{stop: true}} = Workflow.Issue.status(%{name: "promote"}, snapshot)
+
+    assert {:to, "fix", %{stop: true}} =
+             Workflow.Steps.status(
+               %{
+                 kind: "merge",
+                 name: "promote",
+                 on: %{"refused" => "fix", "conflicted" => "fix"}
+               },
+               snapshot
+             )
 
     # Told in the background: waited on, not on a clock.
     Workflow.Settled.idle()

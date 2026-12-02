@@ -83,6 +83,7 @@ defmodule Workflow.Workflows do
     with {:ok, body} <- File.read(file),
          {:ok, %{"steps" => [_ | _] = steps} = data} <- Jason.decode(body),
          :ok <- implemented(file, steps),
+         :ok <- kinds_routed(file, steps),
          :ok <- verify_implemented(file, data["verify"]) do
       name = data["name"] || Path.basename(file, ".json")
       workflow = %{name: name, steps: Enum.map(steps, &step/1), file: file}
@@ -111,9 +112,14 @@ defmodule Workflow.Workflows do
   """
   def steps!(name) do
     case load(name) do
-      {:ok, %{steps: steps, verify: verify}} -> steps ++ [%{name: "verify", actor: :system, verify: verify}]
-      {:ok, %{steps: steps}} -> steps
-      {:error, message} -> raise ArgumentError, "workflow #{message}"
+      {:ok, %{steps: steps, verify: verify}} ->
+        steps ++ [%{name: "verify", actor: :system, verify: verify}]
+
+      {:ok, %{steps: steps}} ->
+        steps
+
+      {:error, message} ->
+        raise ArgumentError, "workflow #{message}"
     end
   end
 
@@ -123,21 +129,49 @@ defmodule Workflow.Workflows do
         :ok
 
       %{"name" => name} ->
-        {:error, "#{file}: names the step #{inspect(name)}, which the loop has no implementation for"}
+        {:error,
+         "#{file}: names the step #{inspect(name)}, which the loop has no implementation for"}
 
       other ->
         {:error, "#{file}: a step with no name: #{inspect(other)}"}
     end
   end
 
+  # A file is refused here, not when a work reaches the step: an unknown kind,
+  # or an outcome sent to a step the file does not have.
+  defp kinds_routed(file, steps) do
+    names = Enum.map(steps, & &1["name"])
+
+    Enum.find_value(steps, :ok, fn step ->
+      cond do
+        step["kind"] not in [nil | Workflow.Steps.kinds()] ->
+          {:error,
+           "#{file}: the step #{step["name"]} names the kind #{inspect(step["kind"])}, which the loop does not have"}
+
+        to = Enum.find(Map.values(step["on"] || %{}), &(&1 not in names)) ->
+          {:error,
+           "#{file}: the step #{step["name"]} sends an outcome to #{inspect(to)}, which is not a step of the file"}
+
+        true ->
+          nil
+      end
+    end)
+  end
+
   defp verify_implemented(_file, nil), do: :ok
   defp verify_implemented(_file, verify) when verify in @known, do: :ok
 
   defp verify_implemented(file, verify),
-    do: {:error, "#{file}: names the verify #{inspect(verify)}, which the loop has no implementation for"}
+    do:
+      {:error,
+       "#{file}: names the verify #{inspect(verify)}, which the loop has no implementation for"}
 
   defp step(%{"name" => name, "actor" => actor} = step) do
-    base = %{name: name, actor: String.to_atom(actor)}
+    # A step that names its kind says its own outcomes (`Workflow.Steps`).
+    said =
+      for key <- ~w(kind on note), value = step[key], into: %{}, do: {String.to_atom(key), value}
+
+    base = Map.merge(%{name: name, actor: String.to_atom(actor)}, said)
 
     case step["agent"] do
       nil -> base

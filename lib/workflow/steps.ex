@@ -1,0 +1,86 @@
+defmodule Workflow.Steps do
+  @moduledoc """
+  A kind of work whose workflow file says everything: each step names its
+  `kind` (`agent`, `recipe`, `merge` or `wait`) and, under `on`, the step a
+  failed outcome goes back to. This module knows the kinds and nothing of what
+  the work is.
+
+  The snapshot is `%{head, commits, results}`: the checkout's tree, how many
+  commits of its own it has, and what was found at each tree, by step.
+  """
+
+  @behaviour Workflow.Template
+
+  @kinds ~w(agent recipe merge wait)
+
+  @doc "The step kinds a workflow file may name."
+  def kinds, do: @kinds
+
+  @impl true
+  def steps,
+    do: raise(ArgumentError, "Workflow.Steps runs a workflow file: use {Workflow.Steps, kind}")
+
+  @impl true
+  # An agent that decides: its verdict at this tree.
+  def status(%{kind: "agent", agent: %{decides: true}} = step, snapshot) do
+    case found(snapshot, step.name) do
+      %{"status" => "pass"} ->
+        :done
+
+      %{"status" => "fail", "note" => note} ->
+        back(step, "failed", %{note: "The #{step.name} failed: #{note}"})
+
+      nil ->
+        %{note: step[:note] || "Review the work against the branch `#{snapshot[:main]}`."}
+    end
+  end
+
+  # An agent that writes: done once the branch has a commit of its own. Merged,
+  # the branch has none again: that is done, not unstarted.
+  def status(%{kind: "agent"} = step, %{commits: 0} = snapshot) do
+    if merged?(snapshot), do: :done, else: %{note: step[:note]}
+  end
+
+  def status(%{kind: "agent"}, _snapshot), do: :done
+
+  def status(%{kind: "recipe"} = step, snapshot) do
+    case found(snapshot, step.name) do
+      %{"status" => "passed"} -> :done
+      %{"status" => "failed", "note" => note} -> back(step, "failed", %{note: note})
+      nil -> %{}
+    end
+  end
+
+  def status(%{kind: "merge"} = step, snapshot) do
+    case found(snapshot, step.name) do
+      %{"status" => "promoted"} ->
+        :done
+
+      %{"status" => "refused", "note" => note} ->
+        back(step, "refused", %{note: note})
+
+      %{"status" => "conflicted", "note" => note} ->
+        back(step, "conflicted", %{note: note, stop: true})
+
+      nil ->
+        %{}
+    end
+  end
+
+  def status(%{kind: "wait", name: "ci"} = step, snapshot),
+    do: Workflow.Parts.ci(snapshot, Map.fetch!(step.on, "red"))
+
+  @impl true
+  def perform("certify", %{"root" => root} = work, snapshot),
+    do: Workflow.Checkout.certify(root, snapshot, work["project"], work["id"])
+
+  def perform("promote", %{"root" => root} = work, snapshot),
+    do: Workflow.Checkout.promote(root, snapshot, work["id"])
+
+  defp back(step, outcome, needs), do: {:to, Map.fetch!(step.on, outcome), needs}
+
+  defp merged?(%{head: head, results: results}),
+    do: Enum.any?(Map.get(results, head, %{}), &match?({_step, %{"status" => "promoted"}}, &1))
+
+  defp found(%{head: head, results: results}, step), do: get_in(results, [head, step])
+end

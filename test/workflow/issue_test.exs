@@ -1,12 +1,12 @@
 defmodule Workflow.IssueTest do
   use ExUnit.Case, async: true
 
-  alias Workflow.Issue
+  @issue {Workflow.Steps, "issue"}
 
   # The issue at tree "h" with `commits` of its own and what was found there.
   defp current(commits, found),
     do:
-      Workflow.current(Issue, %{
+      Workflow.current(@issue, %{
         head: "h",
         main: "trunk",
         commits: commits,
@@ -66,5 +66,27 @@ defmodule Workflow.IssueTest do
     assert note =~ "test/a_test.exs:12"
     assert note =~ "test/b_test.exs:3"
     assert note =~ "c9"
+  end
+
+  test "a workflow file that sends an outcome to a step it does not have, or names an unknown kind, is refused" do
+    dir = Path.join(System.tmp_dir!(), "steps-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    write = fn step ->
+      file = Path.join(dir, "w.json")
+
+      File.write!(
+        file,
+        Jason.encode!(%{steps: [Map.merge(%{name: "certify", actor: "system"}, step)]})
+      )
+
+      Workflow.Workflows.load_file(file)
+    end
+
+    assert {:error, message} = write.(%{kind: "recipe", on: %{failed: "nowhere"}})
+    assert message =~ ~s("nowhere")
+    assert {:error, message} = write.(%{kind: "magic"})
+    assert message =~ ~s("magic")
   end
 end

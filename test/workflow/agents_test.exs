@@ -129,7 +129,7 @@ defmodule Workflow.AgentsTest do
     work = %{"id" => "w", "root" => dir, "agent" => %{"provider" => "anthropic", "key" => "k"}}
 
     for agent <- [
-          Workflow.Issue.steps() |> hd() |> Map.fetch!(:agent),
+          Workflow.Workflows.steps!("issue") |> hd() |> Map.fetch!(:agent),
           Workflow.Parts.qa("criterion", "story")
         ] do
       Agents.run(%{name: "fix", actor: :coder, note: "Fix it.", agent: agent}, work)
