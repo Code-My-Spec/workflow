@@ -45,7 +45,8 @@ defmodule Workflow.Steps do
 
   def status(%{kind: "recipe"} = step, snapshot) do
     case found(snapshot, step.name) do
-      %{"status" => "passed"} -> :done
+      # Passed, or the project has no such recipe (a demo).
+      %{"status" => status} when status in ["passed", "none"] -> :done
       %{"status" => "failed", "note" => note} -> back(step, "failed", %{note: note})
       nil -> %{}
     end

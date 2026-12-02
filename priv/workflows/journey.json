@@ -60,7 +60,11 @@
     },
     {
       "name": "demo",
-      "actor": "system"
+      "actor": "system",
+      "kind": "recipe",
+      "on": {
+        "failed": "work"
+      }
     },
     {
       "name": "approve",

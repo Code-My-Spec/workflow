@@ -67,15 +67,6 @@ defmodule Workflow.Journey do
     end
   end
 
-  # A failed demo goes back to the coder with its output, as a failed certify does.
-  defp walk(%{name: "demo"}, snapshot) do
-    case Parts.found(snapshot, "demo") do
-      %{"status" => "failed", "note" => note} -> {:to, "work", %{note: note}}
-      nil -> %{}
-      _passed_or_none -> :done
-    end
-  end
-
   defp walk(step, snapshot), do: Parts.status(step, snapshot, @word, @key, @noun)
 
   @impl true
