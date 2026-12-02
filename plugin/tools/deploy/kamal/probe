@@ -1,0 +1,14 @@
+#!/usr/bin/env elixir
+# Whether <environment> serves <commit> and is healthy, from what the server
+# recorded of its deploys. Reads only.
+#
+#   probe <environment> [<commit> | commit=<sha>]
+#
+# No commit given: this checkout's HEAD.
+#
+# Calls POST /api/devops/deploy/serves. Passes only when the served commit is
+# exactly <commit> and the environment is healthy. One JSON event per line;
+# exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/deploy.exs", __DIR__)
+Devops.Deploy.run(:probe, System.argv())
