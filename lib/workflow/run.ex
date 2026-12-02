@@ -711,6 +711,9 @@ defmodule Workflow.Run do
   end
 
   defp turned!(step, %{"id" => id, "root" => root} = work, handoffs, decided, from, sent) do
+    # Seen live: the turn's record outlived the turn, so a work left with its owner
+    # was reported on its agent's step and the server never offered the decision.
+    fly(work)
     # Seen live: a coder's turn that changed nothing logged no reason at all.
     {words, decided} = Map.pop(decided, "said")
     {seen, times, last} = sent
