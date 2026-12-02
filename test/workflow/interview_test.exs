@@ -36,6 +36,18 @@ defmodule Workflow.InterviewTest do
     assert note =~ "Answer: Renters"
   end
 
+  test "a rejection still owed goes to the interview's agent, even where it passed at the tree" do
+    passed = %{
+      "rounds" => [asked(1, [])],
+      "rejected" => "Cards, not a table.",
+      "h" => %{"interview" => %{"status" => "pass"}}
+    }
+
+    assert %{name: "interview", note: note} = current(passed)
+    assert note =~ "rejected"
+    assert note =~ "Cards, not a table."
+  end
+
   test "passed with every round answered it is promoted, then done; personas end at promote" do
     passed = %{"rounds" => [asked(1, [])], "h" => %{"interview" => %{"status" => "pass"}}}
     assert %{name: "promote", actor: :system} = current(passed)

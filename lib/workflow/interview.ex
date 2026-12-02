@@ -28,6 +28,9 @@ defmodule Workflow.Interview do
 
     cond do
       open(rounds) -> :done
+      # Seen live: main was merged in after a rejection, and the designer, asked
+      # afresh at the new tree, never saw it. Kept under no tree, it is owed first.
+      rejected = get_in(snapshot, [:results, "rejected"]) -> %{note: rejected(rejected)}
       Parts.found(snapshot, "interview")["status"] == "pass" -> :done
       true -> %{note: note(rounds)}
     end
@@ -129,6 +132,11 @@ defmodule Workflow.Interview do
       round -> round
     end
   end
+
+  defp rejected(note),
+    do:
+      "The person rejected what you handed in. What they said:\n\n#{note}\n\n" <>
+        "Change the work to answer that, commit it, and call `decide` with pass."
 
   defp note([]), do: "Interview the person about this. Ask your first round with `ask`."
 
