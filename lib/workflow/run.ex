@@ -784,8 +784,10 @@ defmodule Workflow.Run do
   defp left(%{"id" => id} = work, left) do
     # Read before the work ends, handed in after: its checkout goes as it lands.
     written = if is_nil(left), do: written(work), else: []
-    if match?(%{actor: :owner}, left), do: Checkout.offer(work["root"], id)
     land(work, landed(left), if(is_nil(left), do: {"done", nil}))
+    # Seen live: pushed before the report, the server checked the pass against
+    # the report before it and found no page named. The report goes first.
+    if match?(%{actor: :owner}, left), do: Checkout.offer(work["root"], id)
 
     if written != [],
       do: Logger.info("[Workflow #{id}] queued: " <> Workflow.Interview.queue(work, written))
