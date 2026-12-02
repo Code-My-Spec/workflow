@@ -1,0 +1,5 @@
+{
+  "name": "phoenix",
+  "description": "Skills for building an Elixir and Phoenix app with the CodeMySpec loop: one per role (manager, coder, qa) plus codemyspec and devops.",
+  "version": "0.2.0"
+}

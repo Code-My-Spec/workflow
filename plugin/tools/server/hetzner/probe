@@ -1,0 +1,12 @@
+#!/usr/bin/env elixir
+# Whether <environment>'s Hetzner box exists, and its type, location and IPv4
+# against the spec the caller's config gives. Reads only.
+#
+#   probe <environment> name=<server> type=<server type> location=<location> [ipv4=<address>]
+#
+# Calls Hetzner itself with HETZNER_API_TOKEN, from envs/<environment>.enc.env
+# through sops, and never prints it. Writes a CTRF JSON result. One JSON event
+# per line; exit 0 pass, 1 fail (missing or mismatched), 2 usage.
+
+Code.require_file("../../../lib/server.exs", __DIR__)
+Devops.Server.run(:probe, System.argv())

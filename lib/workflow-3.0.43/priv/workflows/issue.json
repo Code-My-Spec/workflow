@@ -1,0 +1,61 @@
+{
+  "name": "issue",
+  "steps": [
+    {
+      "name": "fix",
+      "actor": "coder",
+      "agent": {
+        "tools": [
+          "read",
+          "edit",
+          "write",
+          "bash"
+        ],
+        "brief": "You are the coder on one issue in this checkout. Fix what you are told, with a test that fails without your fix, commit it with git, then end your turn."
+      },
+      "kind": "agent",
+      "note": "Fix the issue. Add a test that fails without your fix, unless the work's text says what the check is. Commit it."
+    },
+    {
+      "name": "certify",
+      "actor": "system",
+      "kind": "recipe",
+      "on": {
+        "failed": "fix"
+      }
+    },
+    {
+      "name": "review",
+      "actor": "reviewer",
+      "agent": {
+        "tools": [
+          "read",
+          "bash"
+        ],
+        "decides": true,
+        "brief": "You review one fix in this checkout, and change nothing. Read the diff since the branch you are told (`git diff <branch>...HEAD`). Does it fix what was asked, does its test fail without the fix, is it lean? Then call `decide` once: pass, or fail with a note saying what must change."
+      },
+      "kind": "agent",
+      "on": {
+        "failed": "fix"
+      }
+    },
+    {
+      "name": "promote",
+      "actor": "system",
+      "kind": "merge",
+      "on": {
+        "refused": "fix",
+        "conflicted": "fix"
+      }
+    },
+    {
+      "name": "ci",
+      "actor": "external",
+      "kind": "wait",
+      "on": {
+        "red": "fix"
+      }
+    }
+  ]
+}
