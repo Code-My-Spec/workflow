@@ -67,6 +67,8 @@ defmodule Workflow.ResumedWorkTakesMainTest do
     end)
 
     assert File.read!(Path.join(work, "justfile")) =~ "echo new"
+    # Main may bring a dependency bump: the copy is set up again.
+    assert_received {:just, ["copy-setup"]}
     assert git(work, ~w(rev-parse HEAD)) == git(main, ~w(rev-parse HEAD))
   end
 

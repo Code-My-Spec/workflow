@@ -34,7 +34,7 @@ defmodule Workflow.Checkout do
     cond do
       not File.dir?(root) or copying?(repo, id) -> cut(repo, kind, id, project, at)
       at -> root
-      true -> take_main(repo, root)
+      true -> take_main(repo, root, project)
     end
   end
 
@@ -60,9 +60,18 @@ defmodule Workflow.Checkout do
 
   # Seen live: a story handed in again by id resumed a kept branch that had never
   # merged main, ran the old justfile's `run` recipe, and stopped the same way thrice.
-  defp take_main(repo, root) do
+  # Seen live: main brought a dependency bump, and every check after the merge
+  # failed on stale deps. A merge that moved the copy runs its copy-setup again.
+  defp merge_main(root, main, project) do
+    with {:ok, out} = merged <- git(root, ["merge", "--no-edit", main]) do
+      unless out =~ "Already up to date", do: copy_setup(Path.join(root, project || "."))
+      merged
+    end
+  end
+
+  defp take_main(repo, root, project) do
     with %{branch: main} <- landing(repo),
-         {:error, why} <- git(root, ["merge", "--no-edit", main]) do
+         {:error, why} <- merge_main(root, main, project) do
       {_listed, files} = git(root, ~w(diff --name-only --diff-filter=U))
       git(root, ~w(merge --abort))
 
@@ -757,7 +766,7 @@ defmodule Workflow.Checkout do
   """
   @spec certify(String.t(), map(), String.t() | nil, String.t()) :: map()
   def certify(root, %{main: main}, dir, id) do
-    case git(root, ["merge", "--no-edit", main]) do
+    case merge_main(root, main, dir) do
       {:ok, _merged} ->
         analyse(root, dir, "certify", [], nil, "certify/#{id}")
 

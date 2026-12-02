@@ -29,7 +29,7 @@ defmodule Workflow.CheckoutTest do
           {"", 0}
 
         {"git", ["merge" | _]} ->
-          {"", 0}
+          {"Already up to date.", 0}
 
         {"just", [recipe, analysis_dir]} ->
           send(test, {:just, recipe, analysis_dir, opts[:cd]})
@@ -642,7 +642,7 @@ defmodule Workflow.CheckoutTest do
         {"t1\n", 0}
 
       "git", ["merge" | _], _opts ->
-        {"", 0}
+        {"Already up to date.", 0}
 
       "just", ["--show", _recipe], _opts ->
         {"", 0}
