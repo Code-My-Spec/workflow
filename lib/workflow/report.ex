@@ -304,6 +304,10 @@ defmodule Workflow.Report do
   defp work_status(_stopped_failed_or_released), do: "stopped"
 
   # The reviewer's reason or the failure text, one line.
+  # Seen live: the server reads what was handed in (a design pass's page) from
+  # the report at the owner's step, and the report carried no note there.
+  defp note(%{actor: :owner, note: "" <> note}), do: note
+
   defp note(seen) do
     text =
       (seen[:stopped] && seen.stopped["reason"]) ||
