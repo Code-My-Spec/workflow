@@ -1,0 +1,12 @@
+#!/usr/bin/env elixir
+# Whether the certificate <host> serves is right. Reads only.
+#
+#   probe <environment> host=<name> [port=<port>] [days=<days>]
+#
+# Reads the certificate itself (a TLS handshake to host:port) and reports its
+# issuer, its expiry and whether it covers the host. Fails when it expires
+# within <days> (14), does not cover the host, or is missing. Writes one CTRF
+# JSON report. One JSON event per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/tls.exs", __DIR__)
+Devops.Tls.run(:probe, System.argv())
