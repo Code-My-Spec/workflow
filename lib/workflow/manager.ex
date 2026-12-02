@@ -453,7 +453,7 @@ defmodule Workflow.Manager do
 
   # Where the person answers an interview's questions: its work's page on the server.
   defp page(%{"kind" => kind, "id" => id})
-       when kind in ["interview", "personas", "design-system"] do
+       when kind in ["interview", "personas", "design-system", "page-design"] do
     case Application.get_env(:workflow, :server) do
       %{"url" => "ws" <> url, "project_id" => "" <> project} ->
         host = url |> String.split("/socket") |> hd()

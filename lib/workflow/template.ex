@@ -49,6 +49,10 @@ defmodule Workflow.Template do
     end
   end
 
+  # A step that names its kind says its own outcomes, whatever runs the rest of its file.
+  def status(_template, %{kind: _kind} = step, snapshot),
+    do: Workflow.Steps.status(step, snapshot)
+
   def status({module, _kind}, step, snapshot), do: module.status(step, snapshot)
   def status(module, step, snapshot), do: module.status(step, snapshot)
 
@@ -60,7 +64,12 @@ defmodule Workflow.Template do
     perform(template, verify, work, snapshot)
   end
 
-  def perform({module, _kind}, name, work, snapshot), do: module.perform(name, work, snapshot)
+  def perform({module, _kind} = template, name, work, snapshot) do
+    if Enum.any?(steps(template), &(&1.name == name and is_map_key(&1, :kind))),
+      do: Workflow.Steps.perform(name, work, snapshot),
+      else: module.perform(name, work, snapshot)
+  end
+
   def perform(module, name, work, snapshot), do: module.perform(name, work, snapshot)
 
   @doc "What `template` reads beyond the checkout's own snapshot, or nothing."

@@ -70,6 +70,15 @@ defmodule Workflow.Steps do
   def status(%{kind: "wait", name: "ci"} = step, snapshot),
     do: Workflow.Parts.ci(snapshot, Map.fetch!(step.on, "red"))
 
+  # A person's decision: done once its event is recorded, unless it rejects.
+  def status(%{kind: "wait"} = step, snapshot) do
+    case found(snapshot, step.name) do
+      %{"status" => "reject", "note" => note} -> back(step, "reject", %{note: note})
+      %{} -> :done
+      nil -> %{note: step[:note] || "Waiting on the owner's decision."}
+    end
+  end
+
   @impl true
   def perform("certify", %{"root" => root} = work, snapshot),
     do: Workflow.Checkout.certify(root, snapshot, work["project"], work["id"])
