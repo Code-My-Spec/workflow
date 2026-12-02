@@ -50,7 +50,7 @@ defmodule Workflow.Template do
   end
 
   # A step that names its kind says its own outcomes, whatever runs the rest of its file.
-  def status(_template, %{kind: _kind} = step, snapshot),
+  def status({_module, _file}, %{kind: _kind} = step, snapshot),
     do: Workflow.Steps.status(step, snapshot)
 
   def status({module, _kind}, step, snapshot), do: module.status(step, snapshot)

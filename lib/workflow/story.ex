@@ -23,7 +23,6 @@ defmodule Workflow.Story do
   def steps, do: Workflow.Workflows.steps!(@noun)
 
   @impl true
-  def status(%{name: "ci"}, snapshot), do: Parts.ci(snapshot, "work")
   def status(step, snapshot), do: Parts.status(step, snapshot, @word, @key, @noun)
 
   @impl true

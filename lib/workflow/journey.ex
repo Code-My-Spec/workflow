@@ -51,8 +51,6 @@ defmodule Workflow.Journey do
 
   defp rejected(said, note), do: said <> "\n\nThe owner rejected the demo: " <> note
 
-  defp walk(%{name: "ci"}, snapshot), do: Parts.ci(snapshot, "work")
-
   # Done once an "approve" event is recorded, unless it rejects.
   defp walk(%{name: "approve"}, snapshot) do
     case Parts.found(snapshot, "approve") do

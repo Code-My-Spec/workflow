@@ -35,10 +35,19 @@ defmodule Workflow.AWorkflowListsReviewBeforeCertifyTest do
           agent("specify", "qa", ["read", "edit"]),
           step("run", "system"),
           agent("work", "coder", ["read", "edit"]),
-          agent("review", "reviewer", ["read", "bash"]),
-          step("certify", "system"),
-          step("promote", "system"),
-          step("ci", "external")
+          "review"
+          |> agent("reviewer", ["read", "bash"])
+          |> put_in(["agent", "decides"], true)
+          |> Map.merge(%{"kind" => "agent", "on" => %{"failed" => "work"}}),
+          Map.merge(step("certify", "system"), %{
+            "kind" => "recipe",
+            "on" => %{"failed" => "work"}
+          }),
+          Map.merge(step("promote", "system"), %{
+            "kind" => "merge",
+            "on" => %{"refused" => "work", "conflicted" => "work"}
+          }),
+          Map.merge(step("ci", "external"), %{"kind" => "wait", "on" => %{"red" => "work"}})
         ]
       })
     )
@@ -50,7 +59,7 @@ defmodule Workflow.AWorkflowListsReviewBeforeCertifyTest do
 
     # Review comes first, and does what it does today: it asks for a review.
     assert %{name: "review", actor: :reviewer, note: note} = current(green)
-    assert note =~ "Review the story"
+    assert note =~ "Review the work"
 
     # Once reviewed, certify is next.
     reviewed = Map.put(green, "review", %{"status" => "pass"})

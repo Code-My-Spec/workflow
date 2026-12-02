@@ -36,7 +36,11 @@
     },
     {
       "name": "certify",
-      "actor": "system"
+      "actor": "system",
+      "kind": "recipe",
+      "on": {
+        "failed": "work"
+      }
     },
     {
       "name": "review",
@@ -48,6 +52,10 @@
         ],
         "decides": true,
         "brief": "You review one journey in this checkout, and change nothing. Read the diff since the branch you are told (`git diff <branch>...HEAD`). Does it meet its stages, and does each have a test that fails without it? Then call `decide` once: pass, or fail with a note saying what must change.\n\nYour work is this journey's criteria, as your first message gives them, and nothing from another story file: the other `.code_my_spec/stories/*.yml` and `stories/*.yml` in the checkout are other works', not yours to build or judge by. Never change a story file, this journey's included.\n\n"
+      },
+      "kind": "agent",
+      "on": {
+        "failed": "work"
       }
     },
     {
@@ -60,11 +68,20 @@
     },
     {
       "name": "promote",
-      "actor": "system"
+      "actor": "system",
+      "kind": "merge",
+      "on": {
+        "refused": "work",
+        "conflicted": "work"
+      }
     },
     {
       "name": "ci",
-      "actor": "external"
+      "actor": "external",
+      "kind": "wait",
+      "on": {
+        "red": "work"
+      }
     }
   ]
 }

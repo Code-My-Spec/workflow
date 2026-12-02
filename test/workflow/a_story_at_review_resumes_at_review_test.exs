@@ -27,7 +27,7 @@ defmodule Workflow.AStoryAtReviewResumesAtReviewTest do
     assert File.regular?(file)
 
     assert %{name: "review", actor: :reviewer, note: note} = waiting_at_review()
-    assert note =~ "Review the story"
+    assert note =~ "Review the work"
 
     # Asked again, as a restart does, it is at the same step.
     assert %{name: "review"} = waiting_at_review()

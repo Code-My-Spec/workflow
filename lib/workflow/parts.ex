@@ -135,35 +135,12 @@ defmodule Workflow.Parts do
     end
   end
 
-  defp status!(%{name: "certify"}, snapshot, _word, _key, _noun) do
-    case found(snapshot, "certify") do
-      %{"status" => "passed"} -> :done
-      %{"status" => "failed", "note" => note} -> {:to, "work", %{note: note}}
-      nil -> %{}
-    end
-  end
+  # A step that names its kind says its own outcomes in the workflow file.
+  defp status!(%{kind: _kind} = step, snapshot, _word, _key, _noun),
+    do: Workflow.Steps.status(step, snapshot)
 
-  defp status!(%{name: "review"}, snapshot, _word, _key, noun) do
-    case found(snapshot, "review") do
-      %{"status" => "pass"} ->
-        :done
-
-      %{"status" => "fail", "note" => note} ->
-        {:to, "work", %{note: "The review failed: #{note}"}}
-
-      nil ->
-        %{note: "Review the #{noun} against the branch `#{snapshot[:main]}`."}
-    end
-  end
-
-  defp status!(%{name: "promote"}, snapshot, _word, _key, _noun) do
-    case found(snapshot, "promote") do
-      %{"status" => "promoted"} -> :done
-      %{"status" => "refused", "note" => note} -> {:to, "work", %{note: note}}
-      %{"status" => "conflicted", "note" => note} -> {:to, "work", %{note: note, stop: true}}
-      nil -> %{}
-    end
-  end
+  defp status!(step, _snapshot, _word, _key, _noun),
+    do: %{note: "the workflow file gives the step #{step.name} no kind", stop: true}
 
   @doc """
   The `ci` step, after promote: done once a ci event is recorded at the tree,
