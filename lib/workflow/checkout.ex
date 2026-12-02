@@ -1022,6 +1022,29 @@ defmodule Workflow.Checkout do
     end
   end
 
+  @doc """
+  Pushes the work's branch for its owner to look at before deciding, and says so
+  to the server ("pushed"): it offers the decision once the work has a branch.
+  Seen live: a design pass at approve had no branch, so its page had no buttons.
+  """
+  @spec offer(String.t(), String.t()) :: :ok
+  def offer(root, id) do
+    remote = Application.get_env(:workflow, :push, %{})["remote"] || "origin"
+
+    with {:ok, branch} <- git(root, ~w(rev-parse --abbrev-ref HEAD)),
+         {:ok, commit} <- git(root, ~w(rev-parse HEAD)),
+         {:ok, _out} <-
+           remote_git(root, ["push", "--force", remote, "HEAD:refs/heads/" <> branch]),
+         do:
+           Workflow.Server.push_all("pushed", %{
+             "branch" => branch,
+             "commit" => commit,
+             "work" => id
+           })
+
+    :ok
+  end
+
   defp pushed(main_copy, remote, branch, commit, id) do
     with {:ok, _out} = ok <- remote_git(main_copy, ["push", remote, "HEAD:" <> branch]) do
       Workflow.Server.push_all("pushed", %{"branch" => branch, "commit" => commit, "work" => id})
