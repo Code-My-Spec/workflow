@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "issues": {
+      "command": "elixir",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/issues.exs"],
+      "env": {
+        "CMS_SERVER_URL": "${WORKFLOW_SERVER_URL}",
+        "CMS_PROJECT_ID": "${WORKFLOW_PROJECT_ID}",
+        "CMS_TOKEN": "${WORKFLOW_SERVER_TOKEN}"
+      },
+      "roles": ["manager"]
+    }
+  }
+}
