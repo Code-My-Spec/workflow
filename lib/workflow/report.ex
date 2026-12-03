@@ -334,7 +334,7 @@ defmodule Workflow.Report do
     %{"landed" => commit, "evidence" => get_in(seen.found, ["demo", "dir"])}
   end
 
-  defp project, do: (Application.get_env(:workflow, :server) || %{})["project_id"]
+  defp project, do: (Workflow.Project.get(:server) || %{})["project_id"]
 
   defp machine do
     {:ok, name} = :inet.gethostname()

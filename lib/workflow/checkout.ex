@@ -13,6 +13,7 @@ defmodule Workflow.Checkout do
   """
 
   require Logger
+  require Workflow.Project
 
   @doc """
   Makes a worktree checkout for `id` beside `repo`, on a branch named for its
@@ -894,7 +895,7 @@ defmodule Workflow.Checkout do
     # One merge at a time into the main copy: two works can finish together.
     # The lock is the main copy; the id's second part is who asks for it.
     :global.trans({{__MODULE__, main_copy}, self()}, fn ->
-      push = Application.get_env(:workflow, :push, %{})
+      push = Workflow.Project.get(:push, %{})
       remote = push["remote"] || "origin"
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
@@ -957,7 +958,7 @@ defmodule Workflow.Checkout do
   # landing. A copy is cut from the main copy caught up; one that does not merge
   # is left as it is, for the next landing to report.
   defp catch_up(main_copy) do
-    push = Application.get_env(:workflow, :push, %{})
+    push = Workflow.Project.get(:push, %{})
     remote = push["remote"] || "origin"
 
     :global.trans({{__MODULE__, main_copy}, self()}, fn ->
@@ -973,7 +974,7 @@ defmodule Workflow.Checkout do
     note = "#{why}\n\nNothing was landed or pushed. Hand in an issue with this conflict."
 
     if Workflow.Manager.configured(),
-      do: Task.start(fn -> Workflow.Messages.say("manager", "workflow", note) end)
+      do: Workflow.Project.task(fn -> Workflow.Messages.say("manager", "workflow", note) end)
 
     %{"status" => "conflicted", "note" => note}
   end
@@ -998,7 +999,8 @@ defmodule Workflow.Checkout do
 
           # Told once, in the background as the loop's landings are; nothing retries.
           if Workflow.Manager.configured(),
-            do: Task.start(fn -> Workflow.Messages.say("manager", "workflow", note) end)
+            do:
+              Workflow.Project.task(fn -> Workflow.Messages.say("manager", "workflow", note) end)
 
           %{"status" => "promoted", "note" => note, "commit" => landed}
         else
@@ -1029,7 +1031,7 @@ defmodule Workflow.Checkout do
   """
   @spec offer(String.t(), String.t()) :: :ok
   def offer(root, id) do
-    remote = Application.get_env(:workflow, :push, %{})["remote"] || "origin"
+    remote = Workflow.Project.get(:push, %{})["remote"] || "origin"
 
     with {:ok, branch} <- git(root, ~w(rev-parse --abbrev-ref HEAD)),
          {:ok, commit} <- git(root, ~w(rev-parse HEAD)),

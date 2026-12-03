@@ -1078,12 +1078,31 @@ defmodule Workflow.RunTest do
        %{tmp_dir: dir} do
     work = checkout(dir, 0, 0) |> Map.put("agent", %{"provider" => "anthropic"})
     file = in_flight(works_dir(dir), work)
-    on_exit(fn -> Application.delete_env(:workflow, :port) end)
 
-    # Already running, its supervisor is not started twice; what matters is the resume.
+    # The project at the top, started again as the application would start it now.
+    restarted = fn ->
+      project = Enum.find(Workflow.Application.tree(), &match?({Workflow.Project, _served}, &1))
+      :ok = Supervisor.terminate_child(Workflow.Supervisor, {Workflow.Project, nil})
+      :ok = Supervisor.delete_child(Workflow.Supervisor, {Workflow.Project, nil})
+      {:ok, pid} = Supervisor.start_child(Workflow.Supervisor, project)
+
+      # Served, it resumes: waited on here, as nothing of the test's started it.
+      for {:resume, resume, _type, _modules} when is_pid(resume) <- Supervisor.which_children(pid) do
+        ref = Process.monitor(resume)
+        receive do: ({:DOWN, ^ref, :process, _pid, _why} -> :ok)
+      end
+    end
+
+    # Left as the suite started it: unserved, with no line to a server.
+    on_exit(fn ->
+      Application.delete_env(:workflow, :port)
+      Application.delete_env(:workflow, :server)
+      restarted.()
+    end)
+
     capture_log(fn ->
       Application.delete_env(:workflow, :port)
-      Workflow.Application.start(:normal, [])
+      restarted.()
       settled()
     end)
 
@@ -1091,7 +1110,7 @@ defmodule Workflow.RunTest do
 
     capture_log(fn ->
       Application.put_env(:workflow, :port, 4999)
-      Workflow.Application.start(:normal, [])
+      restarted.()
       settled()
     end)
 

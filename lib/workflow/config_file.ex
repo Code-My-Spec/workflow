@@ -1,6 +1,8 @@
 defmodule Workflow.ConfigFile do
   @moduledoc """
-  The service's own settings, read once at boot from a JSON file.
+  A project's settings, read once as it starts from a JSON file: the service's
+  own into the application's settings (`load/0`), each added project's as a
+  value (`read/2`, see `Workflow.Projects`).
 
   The file is `config.json` beside the works directory, where the service keeps
   its other files (`inbox/`, `works/`): by default `~/.workflow/config.json`.
@@ -66,11 +68,23 @@ defmodule Workflow.ConfigFile do
   @doc "Reads the file into the application's settings: `:ok`, or `{:error, message}`."
   @spec load() :: :ok | {:error, String.t()}
   def load do
-    file = path()
+    # A setting already given another way is kept over the file's.
+    with {:ok, settings} <- read(path(), &(Application.get_env(:workflow, &1) != nil)) do
+      for {key, value} <- settings, do: Application.put_env(:workflow, key, value)
+      :ok
+    end
+  end
 
+  @doc """
+  The settings `file` gives, by name, each checked: `{:ok, settings}` (none
+  with no file), or `{:error, message}`. One that `given?` says is given
+  another way is left out.
+  """
+  @spec read(String.t(), (atom() -> boolean())) :: {:ok, map()} | {:error, String.t()}
+  def read(file, given? \\ fn _key -> false end) do
     case File.read(file) do
       {:error, :enoent} ->
-        :ok
+        {:ok, %{}}
 
       {:error, reason} ->
         {:error, "cannot read config file #{file}: #{:file.format_error(reason)}"}
@@ -78,7 +92,7 @@ defmodule Workflow.ConfigFile do
       {:ok, body} ->
         case Jason.decode(body) do
           {:ok, %{} = settings} ->
-            apply_settings(settings)
+            checked(settings, file, given?)
 
           {:ok, _other} ->
             {:error, "config file #{file} is not a JSON object"}
@@ -89,78 +103,68 @@ defmodule Workflow.ConfigFile do
     end
   end
 
-  defp apply_settings(settings) do
+  defp checked(settings, file, given?) do
     # Skills named in an agent entry: relative ones are read against the repo the
     # works are cut from, whose checkouts hold the same folders.
     repo = if is_map(settings["manager"]), do: settings["manager"]["repo"]
 
     root = if is_binary(repo), do: repo, else: File.cwd!()
 
-    with :ok <- plugin(settings["plugin"], root),
-         :ok <- Workflow.Skills.check_settings(settings, root) do
-      put_settings(settings)
-    else
-      {:error, why} -> {:error, "config file #{path()}: #{why}"}
+    with {:ok, plugin} <- named(plugin(settings["plugin"], root), file),
+         :ok <- named(Workflow.Skills.check_settings(settings, root), file),
+         {:ok, brief} <- instructions(settings["instructions"], file, given?.(:instructions)) do
+      named =
+        for key <- @keys, Map.has_key?(settings, key), do: {String.to_atom(key), settings[key]}
+
+      {:ok,
+       for(
+         {key, value} <- named ++ [plugin: plugin, instructions: brief],
+         value != nil and not given?.(key),
+         into: %{},
+         do: {key, value}
+       )}
     end
   end
+
+  defp named({:error, why}, file), do: {:error, "config file #{file}: #{why}"}
+  defp named(ok, _file), do: ok
 
   # The plugin, kept as an absolute folder; one that is not a plugin stops the boot.
   # With none named, the running release's packaged one, when it has one.
   defp plugin(nil, root) do
     case packaged("plugin") do
-      nil -> :ok
+      nil -> {:ok, nil}
       dir -> plugin(dir, root)
     end
   end
 
-  defp plugin(named, root) do
-    with {:ok, dir} <- Workflow.Plugin.check(named, root) do
-      if Application.get_env(:workflow, :plugin) == nil,
-        do: Application.put_env(:workflow, :plugin, dir)
-
-      :ok
-    end
-  end
-
-  defp put_settings(settings) do
-    for key <- @keys, Map.has_key?(settings, key) do
-      atom = String.to_atom(key)
-
-      if Application.get_env(:workflow, atom) == nil,
-        do: Application.put_env(:workflow, atom, settings[key])
-    end
-
-    instructions(settings["instructions"])
-  end
+  defp plugin(named, root), do: Workflow.Plugin.check(named, root)
 
   # The brief a connecting chat is given: the named file's text, without any front matter.
   # With none named, the running release's packaged instructions.md, when it has one.
-  defp instructions(nil) do
+  defp instructions(_brief, _file, true), do: {:ok, nil}
+
+  defp instructions(nil, file, false) do
     case packaged("instructions.md") do
-      nil -> :ok
-      brief -> instructions(brief)
+      nil -> {:ok, nil}
+      brief -> instructions(brief, file, false)
     end
   end
 
-  defp instructions("" <> brief) do
-    if Application.get_env(:workflow, :instructions) != nil do
-      :ok
-    else
-      case File.read(brief) do
-        {:ok, text} ->
-          Application.put_env(:workflow, :instructions, strip_front_matter(text))
-          :ok
+  defp instructions("" <> brief, file, false) do
+    case File.read(brief) do
+      {:ok, text} ->
+        {:ok, strip_front_matter(text)}
 
-        {:error, reason} ->
-          {:error,
-           "cannot read instructions file #{brief} named in #{path()}: " <>
-             "#{:file.format_error(reason)}"}
-      end
+      {:error, reason} ->
+        {:error,
+         "cannot read instructions file #{brief} named in #{file}: " <>
+           "#{:file.format_error(reason)}"}
     end
   end
 
-  defp instructions(_other),
-    do: {:error, "config file #{path()}: \"instructions\" must be the path of a file"}
+  defp instructions(_other, file, false),
+    do: {:error, "config file #{file}: \"instructions\" must be the path of a file"}
 
   # What `just package` put at the running release's root (`RELEASE_ROOT`), found
   # at each boot, so it follows the installed version across upgrades.

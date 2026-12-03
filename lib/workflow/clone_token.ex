@@ -28,7 +28,7 @@ defmodule Workflow.CloneToken do
           {:ok, nil | %{env: [{String.t(), String.t()}], clone_url: String.t()}}
           | {:error, String.t()}
   def auth do
-    case Application.get_env(:workflow, :server) do
+    case Workflow.Project.get(:server) do
       %{"url" => "" <> url, "project_id" => project} = server when project not in [nil, ""] ->
         key = {__MODULE__, Workflow.SignIn.base(url), to_string(project)}
         now = System.system_time(:second)

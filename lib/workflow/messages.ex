@@ -137,7 +137,7 @@ defmodule Workflow.Messages do
   defp answered(said, _recipient, _to, _from, _text), do: said
 
   defp recipient(name) do
-    case Application.get_env(:workflow, :recipients, %{}) do
+    case Workflow.Project.get(:recipients, %{}) do
       %{^name => %{} = recipient} -> recipient
       _none when name == "manager" -> manager_recipient(Workflow.Manager.configured())
       _none -> %{"kind" => "chat"}

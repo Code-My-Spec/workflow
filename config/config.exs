@@ -1,5 +1,8 @@
 import Config
 
+# A line about an added project names it: `project=shop`.
+config :logger, :default_formatter, metadata: [:project]
+
 # Run on its own, it serves. Under test it does not: the suite runs beside a
 # served instance. As a dependency this file is not read, and it serves nothing.
 config :workflow, port: if(config_env() == :test, do: nil, else: 4010)

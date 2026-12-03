@@ -6,8 +6,9 @@ defmodule Workflow.Projects do
 
   `workflow add` writes one, with the flags `workflow init` takes and
   `--name NAME` (default: the repository folder's name). The running service
-  starts a loop for it within a few seconds (`Workflow.Projects.Launcher`);
-  no restart, and nothing more to install. `workflow projects` lists them.
+  starts on it within a few seconds, in the same program
+  (`Workflow.Projects.Watcher`, `Workflow.Project`); no restart, and nothing
+  more to install. `workflow projects` lists them.
 
   A `config.json` in the service's own folder, the one `workflow init` writes,
   is still served as before, beside these.
@@ -30,6 +31,19 @@ defmodule Workflow.Projects do
       {:error, _none} ->
         []
     end
+  end
+
+  @doc """
+  The project `name` in the folder `home`, its settings read from its
+  `config.json` and its plugin's workflow files checked: `{:ok, project}`, or
+  `{:error, message}`.
+  """
+  @spec read(String.t(), String.t()) :: {:ok, Workflow.Project.t()} | {:error, String.t()}
+  def read(name, home) do
+    with {:ok, settings} <- Workflow.ConfigFile.read(Path.join(home, "config.json")),
+         plugged = Workflow.Workflows.plugin_dir(settings[:plugin]),
+         {:ok, _plugged} <- Workflow.Workflows.load_dir(plugged),
+         do: {:ok, Workflow.Project.new(name, home, settings)}
   end
 
   @doc "Every server the projects' files name, each url once."
