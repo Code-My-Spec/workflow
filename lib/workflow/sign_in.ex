@@ -31,22 +31,25 @@ defmodule Workflow.SignIn do
 
     result =
       with :ok <- Workflow.ConfigFile.load() do
-        case Application.get_env(:workflow, :server) do
-          %{"url" => "" <> _} = server ->
-            # Then each of `"servers"`, stopping at the first that fails.
-            Enum.reduce_while(
-              [server | Application.get_env(:workflow, :servers) || []],
-              :ok,
-              fn server, :ok ->
-                case sign_in(server) do
-                  :ok -> {:cont, :ok}
-                  error -> {:halt, error}
-                end
+        own =
+          List.wrap(Application.get_env(:workflow, :server)) ++
+            (Application.get_env(:workflow, :servers) || [])
+
+        # Its own server, then each of `"servers"`, then each project's
+        # (`Workflow.Projects`), each url once, stopping at the first that fails.
+        case Enum.uniq_by(own ++ Workflow.Projects.servers(), & &1["url"]) do
+          [%{"url" => "" <> _} | _] = servers ->
+            Enum.reduce_while(servers, :ok, fn server, :ok ->
+              case sign_in(server) do
+                :ok -> {:cont, :ok}
+                error -> {:halt, error}
               end
-            )
+            end)
 
           _none ->
-            {:error, "#{Workflow.ConfigFile.path()} names no \"server\" with a \"url\""}
+            {:error,
+             "#{Workflow.ConfigFile.path()} names no \"server\" with a \"url\", " <>
+               "and no project in #{Workflow.Projects.dir()} does"}
         end
       end
 

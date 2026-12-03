@@ -5,7 +5,11 @@ defmodule Workflow.Application do
   @impl true
   def start(_type, _args) do
     # erl puts the release's own erts/bin first on PATH; children must use the project's.
-    System.put_env("PATH", without_release_erts(System.get_env("PATH", ""), System.get_env("BINDIR")))
+    System.put_env(
+      "PATH",
+      without_release_erts(System.get_env("PATH", ""), System.get_env("BINDIR"))
+    )
+
     check_path(System.get_env("PATH", ""))
 
     # Its own settings, from `config.json` beside the works (`Workflow.ConfigFile`).
@@ -92,8 +96,15 @@ defmodule Workflow.Application do
         do: [%{id: :queue_tick, start: {Task, :start_link, [&tick/0]}}],
         else: []
 
+    # The installed service also keeps a loop running for each project added
+    # to it (`Workflow.Projects.Launcher`); such a loop starts none of its own.
+    launching =
+      if served != [] and System.get_env("WORKFLOW_CHILD") == nil,
+        do: [Workflow.Projects.Launcher],
+        else: []
+
     started =
-      Supervisor.start_link([remembered, manager | served] ++ dialed ++ ticking,
+      Supervisor.start_link([remembered, manager | served] ++ dialed ++ ticking ++ launching,
         strategy: :one_for_one,
         name: Workflow.Supervisor
       )

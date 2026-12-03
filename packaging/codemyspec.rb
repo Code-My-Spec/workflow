@@ -42,6 +42,9 @@ class Codemyspec < Formula
       Sign the loop in to its server, once ~/.workflow/config.json names it:
         workflow sign-in
 
+      Add each project from its repository; the running service picks it up:
+        workflow add --server wss://SERVER/socket/websocket --project PROJECT-ID
+
       Install Claude Code (the `claude` command) yourself; brew does not provide it:
         curl -fsSL https://claude.ai/install.sh | bash
       then run `claude` once to sign in.

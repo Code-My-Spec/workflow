@@ -57,5 +57,8 @@ Run it as a service:
     brew services start codemyspec
     brew services stop codemyspec
 
+Each further project is added from its repository, with no restart
+(`workflow add --server ... --project ...`; see "More than one project" in the README).
+
 It listens on 127.0.0.1:4010 (`WORKFLOW_PORT` overrides). Logs: `$(brew --prefix)/var/log/codemyspec.log`.
 To run it by hand without the service: `WORKFLOW_PORT=4099 workflow start`.

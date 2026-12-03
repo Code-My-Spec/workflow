@@ -1119,7 +1119,8 @@ defmodule Workflow.Checkout do
     run.(command, args, opts)
   end
 
-  defp release_var?(name),
+  @doc false
+  def release_var?(name),
     # Not all of MIX_*: a person's MIX_HOME says where their own mix keeps hex.
     do:
       name in ~w(ROOTDIR BINDIR EMU PROGNAME MIX_ENV) or

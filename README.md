@@ -40,6 +40,24 @@ The loop service. Start it with:
 It serves on 127.0.0.1:4010 and keeps its own files in `~/.workflow/`
 (works in flight in `works/`, inboxes in `inbox/`).
 
+## More than one project
+
+One installed service works on as many projects as are added to it. In each
+project's repository:
+
+    workflow add --server wss://YOUR-SERVER/socket/websocket --project YOUR-PROJECT-ID
+
+It writes `~/.workflow/projects/<name>/config.json` (the name is the
+repository folder's, or `--name`), the same file as below, and the running
+service starts a loop for that project within a few seconds: a process of its
+own, with its inbox and works in that folder and a local port of its own. No
+restart. `workflow projects` lists them; a project whose `config.json` is
+removed has its loop stopped. One `workflow sign-in` covers every project on
+the same server. The machine's cap on running agents is shared by all of them.
+
+A `~/.workflow/config.json` from `workflow init` is still served as before,
+beside the added projects.
+
 ## Configuration file
 
 At boot it reads its manager and recipients settings from

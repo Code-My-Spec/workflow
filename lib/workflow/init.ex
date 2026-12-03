@@ -36,12 +36,11 @@ defmodule Workflow.Init do
 
   @doc """
   Validates `args` (read against `cwd`) and writes the file: `{:ok, what to
-  print}`, or `{:error, why}` with nothing written.
+  print}`, or `{:error, why}` with nothing written. `file` is where: the
+  service's own `config.json`, or a project's (`Workflow.Projects`).
   """
-  @spec run([String.t()], String.t()) :: {:ok, String.t()} | {:error, String.t()}
-  def run(args, cwd) do
-    file = Workflow.ConfigFile.path()
-
+  @spec run([String.t()], String.t(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def run(args, cwd, file \\ Workflow.ConfigFile.path()) do
     with {:ok, opts} <- parse(args),
          {:ok, repo} <- repo(Path.expand(opts[:repo] || cwd, cwd)),
          {:ok, plugin} <- plugin(opts[:plugin], cwd, repo),
@@ -72,8 +71,9 @@ defmodule Workflow.Init do
     end
   end
 
+  @doc false
   # The release passes its arguments in WORKFLOW_INIT_ARGS, one per line (rel/env.sh.eex).
-  defp release_args do
+  def release_args do
     case System.get_env("WORKFLOW_INIT_ARGS", "") do
       "" -> []
       lines -> String.split(lines, "\n")
