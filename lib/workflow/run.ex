@@ -336,7 +336,7 @@ defmodule Workflow.Run do
         # 2026-11-29; works held for a server's resume sat for a day).
         if work["parked"] && not slot?(),
           do: wait_for_slot(Map.put(work, "event", name)),
-          else: Project.task(fn -> watch(%{name: name, actor: :system, note: nil}, work) end)
+          else: Project.task(fn -> watched(name, work) end)
 
         :ok
     end
@@ -586,8 +586,8 @@ defmodule Workflow.Run do
   # The turns run in a process of their own, monitored: one that goes down is
   # stopped, never lost. Its lock on the checkout goes with it, since
   # `:global.trans` releases a lock when its holder dies.
-  defp watch(step, work) do
-    {_pid, ref} = spawn_monitor(Project.bound(fn -> turns(step, work) end))
+  defp watch(step, work, event? \\ false) do
+    {_pid, ref} = spawn_monitor(Project.bound(fn -> turns(step, work, event?) end))
 
     receive do
       {:DOWN, ^ref, :process, _pid, :normal} ->
@@ -598,30 +598,63 @@ defmodule Workflow.Run do
     end
   end
 
-  defp turns(step, %{"root" => root} = work) do
+  # The work run on from an event recorded for it (see `event/3`).
+  defp watched(name, work), do: watch(%{name: name, actor: :system, note: nil}, work, true)
+
+  defp turns(step, %{"root" => root} = work, event?) do
     # One agent at a time in a checkout; a second call while it works starts none.
     # The lock is the checkout; the id's second part is who asks for it. The work
     # is kept as in flight only once the lock is held, so one that starts none
     # leaves nothing behind for a restart.
-    with :aborted <-
-           :global.trans(
-             {{__MODULE__, root}, self()},
-             fn ->
-               # Named by the checkout, so a stop can end it (see `end_turns/1`).
-               :global.re_register_name({__MODULE__, :turns, root}, self())
-               fly(work)
+    case :global.trans(
+           {{__MODULE__, root}, self()},
+           fn ->
+             # Named by the checkout, so a stop can end it (see `end_turns/1`).
+             :global.re_register_name({__MODULE__, :turns, root}, self())
+             fly(work)
 
-               if step.actor == :system,
-                 do: system(work),
-                 else: turn(step, work, @handoffs)
-             end,
-             [node()],
-             0
-           ),
-         do:
-           Logger.info(
-             "[Workflow #{work["id"]}] #{step.name} not started: an agent is already at work in #{root}"
-           )
+             if step.actor == :system,
+               do: system(work),
+               else: turn(step, work, @handoffs)
+           end,
+           [node()],
+           0
+         ) do
+      # Seen live: promote pushed, the server's ci event came while the work's own
+      # turn still held the checkout, and was dropped. The event is recorded, but
+      # a holder that read the tree before it came parks the work at ci for good.
+      # An event waits for the holder, then runs the work on, unless the work
+      # ended meanwhile: the holder took the event, or it was stopped.
+      :aborted when event? ->
+        Logger.info("[Workflow #{work["id"]}] #{step.name} waits: an agent is at work in #{root}")
+        held(root)
+
+        if waiting(work["id"]) && not cancelled?(work),
+          do: turns(step, work, true),
+          else: Logger.info("[Workflow #{work["id"]}] #{step.name}: the work ended meanwhile")
+
+      :aborted ->
+        Logger.info(
+          "[Workflow #{work["id"]}] #{step.name} not started: an agent is already at work in #{root}"
+        )
+
+      _ran ->
+        :ok
+    end
+  end
+
+  # Until the checkout's holder lets it go: its turns going down, when they are
+  # named; else (a stop in `started/2`, or turns not named yet) its lock freeing.
+  # The holder never waits on an event, so this cannot wait on itself.
+  defp held(root) do
+    case :global.whereis_name({__MODULE__, :turns, root}) do
+      pid when is_pid(pid) ->
+        ref = Process.monitor(pid)
+        receive do: ({:DOWN, ^ref, :process, _pid, _reason} -> :ok)
+
+      :undefined ->
+        :global.trans({{__MODULE__, root}, self()}, fn -> :ok end, [node()], :infinity)
+    end
   end
 
   # The system's steps, run under the checkout's lock with the work in flight,
@@ -1087,7 +1120,7 @@ defmodule Workflow.Run do
     work = with_agents(work)
 
     if event,
-      do: Project.task(fn -> watch(%{name: event, actor: :system, note: nil}, work) end),
+      do: Project.task(fn -> watched(event, work) end),
       else: Project.task(fn -> start(work) end)
   end
 

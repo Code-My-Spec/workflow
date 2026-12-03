@@ -81,7 +81,7 @@ defmodule Workflow.Tellings do
   defp watch?(pid) do
     case Process.info(pid, :current_stacktrace) do
       {:current_stacktrace, stack} ->
-        Enum.any?(stack, &match?({Workflow.Run, :watch, 2, _at}, &1))
+        Enum.any?(stack, &match?({Workflow.Run, :watch, _arity, _at}, &1))
 
       nil ->
         false
