@@ -45,8 +45,8 @@ your project's repository:
     workflow sign-in
 
 It needs `git`, `just` and `claude` installed (the installer names any that are
-missing, and how to get it). `Stop-ScheduledTask CodeMySpec` stops the loop and
-every project's loop with it; `Start-ScheduledTask CodeMySpec` starts it.
+missing, and how to get it). `Stop-ScheduledTask CodeMySpec` stops the loop, for
+every project; `Start-ScheduledTask CodeMySpec` starts it.
 
 Everything the loop prints is in `%LOCALAPPDATA%\CodeMySpec\logs\workflow.log`.
 At 5 MB it becomes `workflow.log.1`, and the three before it are kept.
