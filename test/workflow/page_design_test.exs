@@ -43,6 +43,29 @@ defmodule Workflow.PageDesignTest do
     assert %{name: "promote"} = current(1, approved, answered)
   end
 
+  test "a repair after a red ci lands on the approval the work landed under" do
+    repaired = %{
+      "interview" => %{"status" => "pass"},
+      "design" => %{"status" => "pass"},
+      "certify" => %{"status" => "passed"},
+      "by" => %{"step" => "design"}
+    }
+
+    landed = %{"approve" => %{"status" => "approve"}, "promote" => %{"status" => "promoted"}}
+
+    assert %{name: "promote"} =
+             Workflow.current(@kind, %{
+               head: "h",
+               main: "trunk",
+               commits: 1,
+               results: %{
+                 "h" => repaired,
+                 "old" => landed,
+                 "rounds" => [Map.put(@round, "answers", [])]
+               }
+             })
+  end
+
   test "a failed check and the owner's rejection both go back to the designer with what was said" do
     answered = [Map.put(@round, "answers", [])]
     passed = %{"design" => %{"status" => "pass"}}
