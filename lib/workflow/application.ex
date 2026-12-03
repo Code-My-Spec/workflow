@@ -1,5 +1,15 @@
 defmodule Workflow.Application do
-  @moduledoc false
+  @moduledoc """
+  The loop's processes: what every project shares, once, and each project's
+  own under a supervisor of its own (`Workflow.Project`).
+
+      Workflow.Supervisor
+      ├── Workflow.Registry             names each project's processes
+      ├── Workflow.Project              the project at the top (`~/.workflow/config.json`)
+      ├── Bandit                        served: the one local port, for every project
+      ├── Workflow.Projects.Supervisor  served: a `Workflow.Project` per added project
+      └── Workflow.Projects.Watcher     served: starts and stops them as they come and go
+  """
   use Application
 
   @impl true
@@ -18,7 +28,7 @@ defmodule Workflow.Application do
     with :ok <- Workflow.ConfigFile.load(),
          {:ok, _workflows} <- Workflow.Workflows.load_dir(Workflow.Workflows.dir()),
          {:ok, _plugged} <- Workflow.Workflows.load_dir(Workflow.Workflows.plugin_dir()) do
-      start_tree()
+      Supervisor.start_link(tree(), strategy: :one_for_one, name: Workflow.Supervisor)
     else
       {:error, message} ->
         require Logger
@@ -61,82 +71,31 @@ defmodule Workflow.Application do
   def without_release_erts(path, bindir, _unix),
     do: path |> String.split(":") |> Enum.reject(&(&1 == bindir)) |> Enum.join(":")
 
-  defp start_tree do
+  @doc "What the application starts, by its settings: served only where a port is configured."
+  def tree do
     # Served only where a port is configured: as a dependency it is a library.
-    # Only to a Host of 127.0.0.1 or localhost (`Workflow.LocalOnly`).
+    # Only to a Host of 127.0.0.1 or localhost (`Workflow.LocalOnly`). The
+    # installed service also works on each project added to it (`Workflow.Projects`).
     served =
       case Application.get_env(:workflow, :port) do
-        nil -> []
-        port -> [{Bandit, plug: Workflow.LocalOnly, port: port, ip: {127, 0, 0, 1}}]
+        nil ->
+          []
+
+        port ->
+          [
+            {Bandit, plug: Workflow.LocalOnly, port: port, ip: {127, 0, 0, 1}},
+            {DynamicSupervisor, name: Workflow.Projects.Supervisor},
+            Workflow.Projects.Watcher
+          ]
       end
-
-    # What each agent on a work has said and done so far (`Workflow.Agents`).
-    remembered = %{
-      id: Workflow.Agents,
-      start: {Agent, :start_link, [fn -> %{} end, [name: Workflow.Agents]]}
-    }
-
-    # The project manager's one message at a time (`Workflow.Manager`).
-    manager = %{
-      id: Workflow.Manager,
-      start: {Agent, :start_link, [fn -> nil end, [name: Workflow.Manager]]}
-    }
-
-    # Dials out to the server, where `config.json` names one (`Workflow.Server`).
-    # Each `"servers"` entry gets a line of its own beside it.
-    dialed =
-      case Application.get_env(:workflow, :server) do
-        %{"url" => "" <> _, "project_id" => "" <> _} = server -> [{Workflow.Server, server}]
-        _none -> []
-      end ++
-        for {%{"url" => "" <> _, "project_id" => "" <> _} = server, n} <-
-              Enum.with_index(Application.get_env(:workflow, :servers) || [], 1) do
-          Supervisor.child_spec({Workflow.Server, {server, Workflow.Server.name(n)}},
-            id: Workflow.Server.name(n)
-          )
-        end
-
-    # Served, it looks now and then for a free slot, which another project's loop
-    # may have freed, for its queue (`Workflow.Run.next_in_slot/0`).
-    ticking =
-      if served != [],
-        do: [%{id: :queue_tick, start: {Task, :start_link, [&tick/0]}}],
-        else: []
-
-    # The installed service also keeps a loop running for each project added
-    # to it (`Workflow.Projects.Launcher`); such a loop starts none of its own.
-    launching =
-      if served != [] and System.get_env("WORKFLOW_CHILD") == nil,
-        do: [Workflow.Projects.Launcher],
-        else: []
 
     # Set by cli\service.ps1 on Windows: the loop goes down with the scheduled task.
     staying =
       if System.get_env("WORKFLOW_STOP_WITH_INPUT"), do: [Workflow.StopWithInput], else: []
 
-    started =
-      Supervisor.start_link(
-        [remembered, manager | served] ++ dialed ++ ticking ++ launching ++ staying,
-        strategy: :one_for_one,
-        name: Workflow.Supervisor
-      )
-
-    # A service that went down left its works in flight: they carry on.
-    if served != [], do: Task.start(&Workflow.Run.resume/0)
-    started
-  end
-
-  defp tick do
-    Process.sleep(5_000)
-
-    try do
-      Workflow.Run.next_in_slot()
-    catch
-      kind, why ->
-        require Logger
-        Logger.warning("[Workflow] no slot filled: #{Exception.format_banner(kind, why)}")
-    end
-
-    tick()
+    [
+      {Registry, keys: :unique, name: Workflow.Registry},
+      {Workflow.Project, {nil, served != []}}
+    ] ++ served ++ staying
   end
 end

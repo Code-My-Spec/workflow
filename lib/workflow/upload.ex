@@ -44,7 +44,7 @@ defmodule Workflow.Upload do
   end
 
   defp send_files(dir, files) do
-    project_id = (Application.get_env(:workflow, :server) || %{})["project_id"]
+    project_id = (Workflow.Project.get(:server) || %{})["project_id"]
 
     guids =
       files

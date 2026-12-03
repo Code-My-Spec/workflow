@@ -59,7 +59,7 @@ defmodule Workflow.Mcp do
   defp role?(%{"roles" => [_ | _] = roles}, role), do: to_string(role) in roles
   defp role?(_server, _role), do: true
 
-  defp server?, do: match?(%{"url" => "" <> _}, Application.get_env(:workflow, :server))
+  defp server?, do: match?(%{"url" => "" <> _}, Workflow.Project.get(:server))
 
   # The entry with the loop's server put in its placeholders, the token signed in
   # now. Done for each session only, so the token is never kept in a tool.
@@ -67,7 +67,7 @@ defmodule Workflow.Mcp do
     text = Jason.encode!(server)
 
     if server?() and String.contains?(text, @server_placeholders) do
-      config = Application.get_env(:workflow, :server)
+      config = Workflow.Project.get(:server)
 
       values = %{
         "${WORKFLOW_SERVER_URL}" => Workflow.SignIn.base(config["url"]),

@@ -12,7 +12,7 @@ defmodule Workflow.Plugin do
 
   @doc "The plugin folder in use, absolute, or nil with none."
   @spec dir() :: String.t() | nil
-  def dir, do: Application.get_env(:workflow, :plugin)
+  def dir, do: Workflow.Project.get(:plugin)
 
   @doc """
   What every recipe and every agent's shell the loop starts is given of the

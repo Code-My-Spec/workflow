@@ -37,6 +37,7 @@ defmodule Workflow.Server do
   use Slipstream
 
   require Logger
+  require Workflow.Project
 
   @doc "The `{event, payload}` pushed back for a `\"say\"`, running the manager as the route does."
   @spec answer(map(), (String.t() -> String.t() | nil)) :: {String.t(), map()}
@@ -59,7 +60,7 @@ defmodule Workflow.Server do
   """
   @spec call(String.t(), map(), timeout()) :: {:ok, map()} | {:error, term()}
   def call(event, payload, timeout \\ 15_000) do
-    case GenServer.whereis(__MODULE__) do
+    case line() do
       nil -> {:error, :no_server}
       pid -> GenServer.call(pid, {:push, event, payload}, timeout)
     end
@@ -70,7 +71,7 @@ defmodule Workflow.Server do
   @doc "Pushes `event` with nothing waited for; nothing with no line."
   @spec push(String.t(), map()) :: :ok
   def push(event, payload) do
-    with pid when is_pid(pid) <- GenServer.whereis(__MODULE__),
+    with pid when is_pid(pid) <- line(),
          do: send(pid, {:push, event, payload})
 
     :ok
@@ -86,20 +87,27 @@ defmodule Workflow.Server do
   @doc "Every line that is up: `\"server\"`'s, then one per `\"servers\"` entry."
   @spec lines() :: [pid()]
   def lines do
-    extra = Application.get_env(:workflow, :servers) || []
+    extra = Workflow.Project.get(:servers) || []
     names = [__MODULE__ | Enum.map(1..length(extra)//1, &name/1)]
-    for name <- names, pid = Process.whereis(name), do: pid
+    for name <- names, pid = GenServer.whereis(Workflow.Project.via(name)), do: pid
   end
+
+  # The line to `"server"`, of the calling process's project.
+  defp line, do: GenServer.whereis(Workflow.Project.via(__MODULE__))
 
   @doc "The name of the `n`th extra line."
   def name(n), do: Module.concat(__MODULE__, "Line#{n}")
 
   # Named, so `Workflow.Report` finds the lines to send a report on.
-  def start_link(%{} = server), do: start_link({server, __MODULE__})
-  def start_link({%{} = server, name}), do: Slipstream.start_link(__MODULE__, server, name: name)
+  def start_link(%{} = server), do: start_link({server, __MODULE__, nil})
+
+  def start_link({%{} = server, name, project}),
+    do: Slipstream.start_link(__MODULE__, {server, project}, name: name)
 
   @impl Slipstream
-  def init(server) do
+  def init({server, project}) do
+    Workflow.Project.enter(project)
+
     socket =
       new_socket() |> assign(:server, server) |> assign(:topic, "loop:#{server["project_id"]}")
 
@@ -121,13 +129,13 @@ defmodule Workflow.Server do
   def handle_message(_topic, "say", %{"ref" => _, "text" => "" <> _} = say, socket) do
     me = self()
     Logger.info("[Workflow.Server] say #{say["ref"]}")
-    Task.start(fn -> send(me, {:said, answer(say)}) end)
+    Workflow.Project.task(fn -> send(me, {:said, answer(say)}) end)
     {:ok, socket}
   end
 
   def handle_message(_topic, "event", %{"work" => "" <> id, "name" => "" <> name} = event, socket) do
     Logger.info("[Workflow.Server] event #{name} for #{id}")
-    Task.start(fn -> Workflow.Run.event(id, name, event["payload"]) end)
+    Workflow.Project.task(fn -> Workflow.Run.event(id, name, event["payload"]) end)
     {:ok, socket}
   end
 
@@ -146,7 +154,7 @@ defmodule Workflow.Server do
   # A work the server made at hand-in: claimed, then run (`Workflow.Works`).
   def handle_message(_topic, "work", %{"id" => "" <> id, "kind" => "" <> _} = record, socket) do
     Logger.info("[Workflow.Server] work #{id}")
-    Task.start(fn -> Workflow.Works.taken(record) end)
+    Workflow.Project.task(fn -> Workflow.Works.taken(record) end)
     {:ok, socket}
   end
 
@@ -157,7 +165,7 @@ defmodule Workflow.Server do
     me = self()
     Logger.info("[Workflow.Server] start_support #{thread}")
 
-    Task.start(fn ->
+    Workflow.Project.task(fn ->
       with "" <> resume <- Workflow.Agents.support(ask),
            do: send(me, {:support_session, %{"thread_id" => thread, "resume" => resume}})
     end)
@@ -168,7 +176,7 @@ defmodule Workflow.Server do
   # Support's answer, told the manager as a say is.
   def handle_message(_topic, "wake", %{"text" => "" <> text} = wake, socket) do
     Logger.info("[Workflow.Server] wake from #{wake["from"]} on #{wake["thread_id"]}")
-    Task.start(fn -> answer(%{"ref" => wake["thread_id"], "text" => text}) end)
+    Workflow.Project.task(fn -> answer(%{"ref" => wake["thread_id"], "text" => text}) end)
     {:ok, socket}
   end
 
@@ -341,15 +349,15 @@ defmodule Workflow.Server do
 
     # The first join of `"server"`'s line after the loop starts: the works it has
     # claimed are read back from their records and run on (`Workflow.Works.recover/0`).
-    if Process.whereis(__MODULE__) == self() and !socket.assigns[:started],
-      do: Task.start(&Workflow.Works.recover/0)
+    if line() == self() and !socket.assigns[:started],
+      do: Workflow.Project.task(fn -> Workflow.Works.recover() end)
 
     {:ok, assign(socket, started: true, kept: [])}
   end
 
   # The repository works are cut from, the manager's.
   defp repo do
-    case Application.get_env(:workflow, :manager) do
+    case Workflow.Manager.configured() do
       %{"repo" => "" <> repo} -> repo
       _none -> nil
     end
@@ -362,7 +370,7 @@ defmodule Workflow.Server do
   @impl Slipstream
   def handle_disconnect(reason, socket) do
     # Seen live: the line dropped every couple of minutes with nothing to say why.
-    if Process.whereis(__MODULE__) == self(),
+    if line() == self(),
       do: Logger.warning("[Workflow.Server] disconnected: #{inspect(reason, limit: 20)}")
 
     form = if refused?(reason) and socket.assigns[:form] != :query, do: :query, else: :header

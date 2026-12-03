@@ -245,7 +245,7 @@ defmodule Workflow.Router do
     }
 
     # The chat's brief, where config.json names one (`Workflow.ConfigFile`).
-    case Application.get_env(:workflow, :instructions) do
+    case Workflow.Project.get(:instructions) do
       nil -> result(id, answered)
       brief -> result(id, Map.put(answered, :instructions, brief))
     end

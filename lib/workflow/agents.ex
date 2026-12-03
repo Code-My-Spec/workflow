@@ -87,7 +87,9 @@ defmodule Workflow.Agents do
 
     # shortcut: the conversations are this process's, so a restart starts every
     # agent cold; keep them with the work's results when that costs something.
-    {said, session} = Agent.get(__MODULE__, &Map.get(&1, {id, step.actor}, {[], nil}))
+    {said, session} =
+      Agent.get(Workflow.Project.via(__MODULE__), &Map.get(&1, {id, step.actor}, {[], nil}))
+
     provider = resume(provider, session)
     snapshot = Checkout.snapshot(root, id)
 
@@ -150,7 +152,11 @@ defmodule Workflow.Agents do
       end
 
     with {_status, %{messages: messages} = ran} <- result,
-         do: Agent.update(__MODULE__, &Map.put(&1, {id, step.actor}, {messages, session(ran)}))
+         do:
+           Agent.update(
+             Workflow.Project.via(__MODULE__),
+             &Map.put(&1, {id, step.actor}, {messages, session(ran)})
+           )
 
     Logger.info("[Workflow #{id}] #{step.name} ended: #{outcome(result)} #{inspect(review)}")
 
@@ -272,7 +278,11 @@ defmodule Workflow.Agents do
   @doc "Forgets every agent of a work that is done."
   @spec forget(String.t()) :: :ok
   def forget(id),
-    do: Agent.update(__MODULE__, &Map.reject(&1, fn {{work, _actor}, _said} -> work == id end))
+    do:
+      Agent.update(
+        Workflow.Project.via(__MODULE__),
+        &Map.reject(&1, fn {{work, _actor}, _said} -> work == id end)
+      )
 
   @doc "What is said to a step's agent this turn: its note, the static review section when it decides, and its own text on a first message, and where it is."
   @spec message(Workflow.step(), map(), list(), map()) :: String.t()

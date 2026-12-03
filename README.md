@@ -74,11 +74,17 @@ project's repository:
 
 It writes `~/.workflow/projects/<name>/config.json` (the name is the
 repository folder's, or `--name`), the same file as below, and the running
-service starts a loop for that project within a few seconds: a process of its
-own, with its inbox and works in that folder and a local port of its own. No
-restart. `workflow projects` lists them; a project whose `config.json` is
-removed has its loop stopped. One `workflow sign-in` covers every project on
-the same server. The machine's cap on running agents is shared by all of them.
+service starts on that project within a few seconds, in the same program:
+its own manager, agents and lines to the server, with its inbox and works in
+that folder. No restart. `workflow projects` lists them; a project whose
+`config.json` is removed is stopped, its works left in flight for when it
+comes back. A project that fails is started again by itself and takes no
+other down. One `workflow sign-in` covers every project on the same server.
+The machine's cap on running agents is shared by all of them.
+
+Every project is served on the one local port: an added project's API is
+under `/p/<name>/` (`POST /p/shop/manager`, `/p/shop/mcp`), and its log lines
+carry `project=<name>`.
 
 A `~/.workflow/config.json` from `workflow init` is still served as before,
 beside the added projects.

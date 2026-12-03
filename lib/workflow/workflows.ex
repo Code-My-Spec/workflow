@@ -18,8 +18,8 @@ defmodule Workflow.Workflows do
   def known, do: @known
 
   @doc "The plugin's workflows folder, when the plugin in use has one."
-  def plugin_dir do
-    with "" <> plugin <- Workflow.Plugin.dir(),
+  def plugin_dir(plugin \\ Workflow.Plugin.dir()) do
+    with "" <> plugin <- plugin,
          folder = Path.join(plugin, "workflows"),
          true <- File.dir?(folder) do
       folder

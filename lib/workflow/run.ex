@@ -16,6 +16,8 @@ defmodule Workflow.Run do
 
   alias Workflow.Agents
   alias Workflow.Checkout
+  alias Workflow.Project
+  require Workflow.Project
 
   @templates %{
     "issue" => {Workflow.Steps, "issue"},
@@ -128,6 +130,17 @@ defmodule Workflow.Run do
       Process.exit(pid, :kill)
       receive do: ({:DOWN, ^ref, :process, _pid, _reason} -> :ok)
     end
+  end
+
+  @doc "Ends the turns of every work in flight, each left in flight: for a project that stops."
+  @spec end_all_turns() :: :ok
+  def end_all_turns do
+    for work <- read_works(works_dir()),
+        root = work["root"] || (work["repo"] && Checkout.root(work["repo"], work["id"])),
+        is_binary(root),
+        do: end_turns(root)
+
+    :ok
   end
 
   # Taken away, and its branch deleted, once a work the loop made the checkout for is done.
@@ -323,7 +336,7 @@ defmodule Workflow.Run do
         # 2026-11-29; works held for a server's resume sat for a day).
         if work["parked"] && not slot?(),
           do: wait_for_slot(Map.put(work, "event", name)),
-          else: Task.start(fn -> watch(%{name: name, actor: :system, note: nil}, work) end)
+          else: Project.task(fn -> watch(%{name: name, actor: :system, note: nil}, work) end)
 
         :ok
     end
@@ -367,7 +380,9 @@ defmodule Workflow.Run do
   it, hands it over in the background. Answers the step and what became of it.
   """
   @spec start(map()) :: {Workflow.step() | nil | :none, String.t() | nil}
-  def start(work), do: start(work, &Task.start/1)
+  def start(work), do: start(work, &background/1)
+
+  defp background(fun), do: Project.task(fn -> fun.() end)
 
   # `run` runs the watched process: in the background, or where the caller waits on it.
   defp start(work, run) do
@@ -540,7 +555,7 @@ defmodule Workflow.Run do
       %{agent: _} = step ->
         case Agents.provider(step, work) do
           {:ok, _provider} ->
-            Task.start(fn -> watch(step, work) end)
+            Project.task(fn -> watch(step, work) end)
             {step, "started"}
 
           :none ->
@@ -572,7 +587,7 @@ defmodule Workflow.Run do
   # stopped, never lost. Its lock on the checkout goes with it, since
   # `:global.trans` releases a lock when its holder dies.
   defp watch(step, work) do
-    {_pid, ref} = spawn_monitor(fn -> turns(step, work) end)
+    {_pid, ref} = spawn_monitor(Project.bound(fn -> turns(step, work) end))
 
     receive do
       {:DOWN, ^ref, :process, _pid, :normal} ->
@@ -810,7 +825,7 @@ defmodule Workflow.Run do
   defp server? do
     match?(
       %{"url" => "" <> _, "project_id" => "" <> _},
-      Application.get_env(:workflow, :server)
+      Project.get(:server)
     )
   end
 
@@ -875,7 +890,7 @@ defmodule Workflow.Run do
       wait_for_slot(work)
     end
 
-    for work <- now, do: Task.start(fn -> resumed_in_flight(work) end)
+    for work <- now, do: Project.task(fn -> resumed_in_flight(work) end)
     for work <- rest, do: resumed_in_flight(work)
 
     # One queued behind a work no longer in flight or queued is started.
@@ -979,7 +994,7 @@ defmodule Workflow.Run do
     file = Path.join(works_dir(), "#{id}.json")
 
     :global.trans(
-      {{__MODULE__, :ended, id}, self()},
+      {{__MODULE__, :ended, file}, self()},
       fn ->
         with {status, step} <- ended,
              true <- File.exists?(file),
@@ -1047,7 +1062,7 @@ defmodule Workflow.Run do
   @spec next_in_slot() :: :ok
   def next_in_slot do
     :global.trans(
-      {{__MODULE__, :slot}, self()},
+      {{__MODULE__, :slot, works_dir()}, self()},
       fn ->
         case Enum.sort_by(read_works(slot_dir()), & &1["waiting_since"]) do
           # The cap it was kept at, where the manager that kept it named one.
@@ -1072,8 +1087,8 @@ defmodule Workflow.Run do
     work = with_agents(work)
 
     if event,
-      do: Task.start(fn -> watch(%{name: event, actor: :system, note: nil}, work) end),
-      else: Task.start(fn -> start(work) end)
+      do: Project.task(fn -> watch(%{name: event, actor: :system, note: nil}, work) end),
+      else: Project.task(fn -> start(work) end)
   end
 
   defp with_agents(work) do
@@ -1092,7 +1107,7 @@ defmodule Workflow.Run do
       work = Workflow.Works.work(record)
       fly(work)
 
-      Task.start(fn ->
+      Project.task(fn ->
         # Not runnable after all: it holds no slot.
         with {status, _agent} when status in [:none, :cancelled] <- start(work), do: land(work)
       end)
@@ -1141,7 +1156,7 @@ defmodule Workflow.Run do
         File.rm(file) == :ok do
       agents = (Workflow.Manager.configured() || %{})["agents"]
       work = if agents, do: Map.put(work, "agents", agents), else: work
-      Task.start(fn -> start(work) end)
+      Project.task(fn -> start(work) end)
     end
 
     :ok
@@ -1156,7 +1171,7 @@ defmodule Workflow.Run do
 
     if Workflow.Manager.configured(),
       do:
-        Task.start(fn ->
+        Project.task(fn ->
           Workflow.Messages.say(
             "manager",
             "workflow",
@@ -1235,7 +1250,7 @@ defmodule Workflow.Run do
   @spec works_dir() :: String.t()
   def works_dir,
     do:
-      Application.get_env(:workflow, :works_dir) ||
+      Project.get(:works_dir) ||
         Path.join([System.user_home!(), ".workflow", "works"])
 
   # The same step with the same note, as it was or as already told again, is nothing moved.

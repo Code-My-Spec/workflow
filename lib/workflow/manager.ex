@@ -78,7 +78,7 @@ defmodule Workflow.Manager do
 
   @doc "The manager as configured, or nil when there is none."
   @spec configured() :: map() | nil
-  def configured, do: Application.get_env(:workflow, :manager)
+  def configured, do: Workflow.Project.get(:manager)
 
   @doc "Gives the manager one message and answers what it said back; nil with no manager."
   @spec tell(String.t()) :: String.t() | nil
@@ -87,7 +87,8 @@ defmodule Workflow.Manager do
     # second waits for the first. Not `:global.trans`: its retries back off at
     # random, and a second message sat for seconds after the first was done.
     if manager = configured(),
-      do: Agent.get(__MODULE__, fn nil -> said(manager, text) end, :infinity)
+      do:
+        Agent.get(Workflow.Project.via(__MODULE__), fn nil -> said(manager, text) end, :infinity)
   end
 
   defp said(manager, text) do
@@ -454,7 +455,7 @@ defmodule Workflow.Manager do
   # Where the person answers an interview's questions: its work's page on the server.
   defp page(%{"kind" => kind, "id" => id})
        when kind in ["interview", "personas", "design-system", "page-design"] do
-    case Application.get_env(:workflow, :server) do
+    case Workflow.Project.get(:server) do
       %{"url" => "ws" <> url, "project_id" => "" <> project} ->
         host = url |> String.split("/socket") |> hd()
 
