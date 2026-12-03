@@ -35,7 +35,10 @@ defmodule Workflow.Manager do
   When you are told of something new to build, you do not write the story: hand in an \
   interview (kind `interview`, a short id, and the person's own words as its text). The \
   product manager then asks the person rounds of questions on the work's page, writes the \
-  story or journey, and queues it to be built. Your reply to the hand-in names that page: \
+  story or journey, and queues it to be built. Everything new the person asks for in one go \
+  is one interview, never one per item: the product manager breaks it down. While an interview \
+  is in flight, hand in no other; keep what comes and hand it in as one interview once that \
+  one lands. Your reply to the hand-in names that page: \
   always give the person its link, and say their answers are wanted there. Who the product \
   is for is its own work, kind `personas`, and its design system is another, kind \
   `design-system`: each is handed in the same way when the person asks for it.
