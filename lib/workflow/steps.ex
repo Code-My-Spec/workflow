@@ -81,15 +81,22 @@ defmodule Workflow.Steps do
         :done
 
       nil ->
-        %{
-          note:
-            Enum.join(
-              [step[:note] || "Waiting on the owner's decision." | handed(snapshot)],
-              "\n\n"
-            )
-        }
+        # Seen live: a red ci after the merge sent the repair back for a second
+        # approval of work already on main. A work that landed is asked once.
+        if landed?(snapshot),
+          do: :done,
+          else: %{
+            note:
+              Enum.join(
+                [step[:note] || "Waiting on the owner's decision." | handed(snapshot)],
+                "\n\n"
+              )
+          }
     end
   end
+
+  defp landed?(%{results: results}),
+    do: Enum.any?(results, &match?({_tree, %{"promote" => %{"status" => "promoted"}}}, &1))
 
   # Seen live: the server reads the page's name from what was handed in, and the
   # report at the owner's step carried only the waiting note, so it found none.
