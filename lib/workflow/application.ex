@@ -49,9 +49,16 @@ defmodule Workflow.Application do
   end
 
   @doc "`path` without the release's own erts `bindir` entry."
-  def without_release_erts(path, nil), do: path
+  def without_release_erts(path, bindir, os \\ elem(:os.type(), 0))
+  def without_release_erts(path, nil, _os), do: path
 
-  def without_release_erts(path, bindir),
+  def without_release_erts(path, bindir, :win32) do
+    # Windows spells one folder many ways: either slash, any case.
+    same = fn dir -> dir |> String.replace("/", "\\") |> String.downcase() end
+    path |> String.split(";") |> Enum.reject(&(same.(&1) == same.(bindir))) |> Enum.join(";")
+  end
+
+  def without_release_erts(path, bindir, _unix),
     do: path |> String.split(":") |> Enum.reject(&(&1 == bindir)) |> Enum.join(":")
 
   defp start_tree do
@@ -103,8 +110,13 @@ defmodule Workflow.Application do
         do: [Workflow.Projects.Launcher],
         else: []
 
+    # Set by cli\service.ps1 on Windows: the loop goes down with the scheduled task.
+    staying =
+      if System.get_env("WORKFLOW_STOP_WITH_INPUT"), do: [Workflow.StopWithInput], else: []
+
     started =
-      Supervisor.start_link([remembered, manager | served] ++ dialed ++ ticking ++ launching,
+      Supervisor.start_link(
+        [remembered, manager | served] ++ dialed ++ ticking ++ launching ++ staying,
         strategy: :one_for_one,
         name: Workflow.Supervisor
       )

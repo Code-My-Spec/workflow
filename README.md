@@ -29,6 +29,31 @@ Then start the service:
 
     brew services start codemyspec
 
+### On Windows (x64)
+
+In PowerShell:
+
+    irm https://github.com/Code-My-Spec/workflow/releases/latest/download/install.ps1 -OutFile $env:TEMP\codemyspec-install.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\codemyspec-install.ps1
+
+It needs no Administrator rights and no password. It unpacks into
+`%LOCALAPPDATA%\CodeMySpec`, puts the `workflow` command on your PATH, and
+starts the loop: now, and each time you sign in to Windows (the scheduled task
+`CodeMySpec`, which runs as you, with no window). Then, in a new terminal, in
+your project's repository:
+
+    workflow add --server wss://YOUR-SERVER/socket/websocket --project YOUR-PROJECT-ID
+    workflow sign-in
+
+It needs `git`, `just` and `claude` installed (the installer names any that are
+missing, and how to get it). `Stop-ScheduledTask CodeMySpec` stops the loop and
+every project's loop with it; `Start-ScheduledTask CodeMySpec` starts it.
+
+Everything the loop prints is in `%LOCALAPPDATA%\CodeMySpec\logs\workflow.log`.
+At 5 MB it becomes `workflow.log.1`, and the three before it are kept.
+
+Run the same line again to upgrade; add `-Uninstall` to remove it (your
+projects and `~/.workflow` are left as they are).
+
 How the package is built: `packaging/README.md`.
 
 ## Running from source

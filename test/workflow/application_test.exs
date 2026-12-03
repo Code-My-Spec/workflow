@@ -31,4 +31,11 @@ defmodule Workflow.ApplicationTest do
 
     assert Workflow.Application.without_release_erts("/usr/bin", nil) == "/usr/bin"
   end
+
+  test "on Windows the release's erts bin is taken off PATH however it is spelled" do
+    path = "C:\\cms\\erts-16.1\\bin;C:\\Program Files\\Git\\cmd;C:\\Windows"
+
+    assert Workflow.Application.without_release_erts(path, "c:/cms/erts-16.1/bin", :win32) ==
+             "C:\\Program Files\\Git\\cmd;C:\\Windows"
+  end
 end

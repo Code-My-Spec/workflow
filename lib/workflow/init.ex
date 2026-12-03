@@ -63,13 +63,19 @@ defmodule Workflow.Init do
       File.write!(file, json <> "\n")
 
       steps =
-        if(server, do: ["workflow sign-in"], else: []) ++
-          ["brew services start codemyspec"]
+        if(server, do: ["workflow sign-in"], else: []) ++ [start_step(:os.type())]
 
       {:ok,
        "Wrote #{file}:\n\n#{json}\n\nNext:\n\n" <> Enum.map_join(steps, "\n", &("    " <> &1))}
     end
   end
+
+  @doc false
+  # How the installed service is started, to read the file just written.
+  def start_step({:win32, _}),
+    do: "Stop-ScheduledTask CodeMySpec; Start-ScheduledTask CodeMySpec"
+
+  def start_step(_unix), do: "brew services start codemyspec"
 
   @doc false
   # The release passes its arguments in WORKFLOW_INIT_ARGS, one per line (rel/env.sh.eex).

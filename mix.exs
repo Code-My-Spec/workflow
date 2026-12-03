@@ -9,9 +9,14 @@ defmodule Workflow.MixProject do
       version: version_from(git_describe()),
       elixir: "~> 1.20",
       deps: deps(),
-      releases: [workflow: [include_executables_for: [:unix]]]
+      releases: [workflow: [include_executables_for: [launchers_for(:os.type())]]]
     ]
   end
+
+  # A release is built on the system it runs on, with that system's launchers:
+  # bin/workflow, or bin/workflow.bat on Windows (packaging/windows).
+  def launchers_for({:win32, _}), do: :windows
+  def launchers_for(_unix), do: :unix
 
   # The version is the tag the build stands at (v3.0.0 gives 3.0.0), or the
   # fallback where there is no git, no tag, or a tag that is not a version.
