@@ -197,6 +197,15 @@ defmodule Workflow.Agents do
 
   # A persistent agent's conversation is kept in a file beside the manager's, so
   # it outlives its works and the loop's restarts.
+  #
+  # TODO: a handoff-style compaction for this conversation. Today Alloy compacts
+  # it like any other (`window/1`): a summary replaces the older turns and the
+  # session starts over from it, so what the product manager knew of the project
+  # is cut to whatever the summary kept. Accepted for now (John, 2026-12-04).
+  # Wanted: at the window, the agent writes its own handoff (what it knows, what
+  # each open work is waiting on, the person's standing preferences) and the next
+  # session starts from that in full. The system prompt also changes between an
+  # interview's turn and a personas turn in this one conversation: accepted.
   defp remember(%{agent: %{persistent: true}} = step, id, messages, session) do
     works =
       case File.read(lasting(step)) do
