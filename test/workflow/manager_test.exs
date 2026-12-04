@@ -189,7 +189,7 @@ defmodule Workflow.ManagerTest do
     brief = opts[:system_prompt] |> String.downcase() |> String.replace(~r/\s+/, " ")
 
     assert brief =~ "a failure of the loop itself"
-    assert brief =~ "a step sent back three times with the same tree and note"
+    assert brief =~ "a work sent back eight times"
 
     assert brief =~
              "tell the person in plain words and never hand it in as an issue in this app"
@@ -208,7 +208,7 @@ defmodule Workflow.ManagerTest do
         Workflow.Messages.say(
           "manager",
           "workflow",
-          "issue design-system: waiting on its owner at fix: sent to the coder a third time"
+          "issue design-system: waiting on its owner at fix: sent back 8 times"
         )
       end)
 
@@ -1102,10 +1102,6 @@ defmodule Workflow.ManagerTest do
           {"c#{n}\n", 0}
 
         {"git", ["branch" | _]} ->
-          {"", 0}
-
-        # No story file changed in these checkouts.
-        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
           {"", 0}
 
         {"git", ["merge" | _]} ->

@@ -30,7 +30,8 @@ defmodule Workflow do
         {:to, name, needs} ->
           case Enum.find(steps, &(&1.name == name)) do
             nil -> raise ArgumentError, "unknown step #{inspect(name)}"
-            target -> step(target, needs)
+            # Marked, so a run counts its send-backs (see `Workflow.Run`).
+            target -> step(target, Map.put(needs, :back, true))
           end
 
         needs ->

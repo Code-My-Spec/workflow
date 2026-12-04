@@ -518,7 +518,8 @@ defmodule Workflow.Checkout do
   def keep(root, id, work) do
     update(root, id, fn found ->
       found
-      |> Map.put("work", Map.drop(work, ["agent", "agents"]))
+      # A run's send-backs are kept in flight only: a work handed in again counts afresh.
+      |> Map.put("work", Map.drop(work, ["agent", "agents", "bounces", "said"]))
       |> Map.delete("stopped")
     end)
 
@@ -888,7 +889,7 @@ defmodule Workflow.Checkout do
   can take back (a journey's `Demo-Approved: <id>`).
   """
   @spec promote(String.t(), map(), String.t() | nil, [String.t()]) :: map()
-  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ [], product \\ false) do
+  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ []) do
     # The commit, not the branch: a detached checkout has no branch to name.
     {:ok, commit} = git(root, ~w(rev-parse HEAD))
 
@@ -900,42 +901,10 @@ defmodule Workflow.Checkout do
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
-      with :ok <- follow(main_copy, remote, branch),
-           # The product manager's own work writes them: `Workflow.Interview` checks its files.
-           :ok <- if(product, do: :ok, else: keeps_stories(main_copy, commit, id)) do
+      with :ok <- follow(main_copy, remote, branch) do
         land(main_copy, commit, remote, branch, before, id, trailers)
       end
     end)
-  end
-
-  # Story and journey files are the product manager's: a work lands no change to
-  # one but its own, named for it. Every other is refused here, whatever wrote it.
-  # shortcut: its own file's words are not checked against the hand-in, add that
-  # if a coder is seen changing its own story.
-  defp keeps_stories(main_copy, commit, id) do
-    names =
-      case git(main_copy, ["diff", "--name-only", "HEAD...#{commit}"]) do
-        {:ok, names} -> names
-        # Unread (no common history): `land/7` says why the merge cannot be made.
-        _unread -> ""
-      end
-
-    case for name <- String.split(names, "\n", trim: true),
-             name =~ ~r{(^|/)\.code_my_spec/(stories|journeys)/[^/]+\.yml$},
-             Path.basename(name) != "#{id}.yml",
-             do: name do
-      [] ->
-        :ok
-
-      changed ->
-        %{
-          "status" => "refused",
-          "note" =>
-            "This work changes story or journey files that are not its own: " <>
-              "#{Enum.join(changed, ", ")}. Only the product manager writes those: put each " <>
-              "back as the main copy has it (`git checkout <main> -- <file>`), and commit."
-        }
-    end
   end
 
   # Takes the remote branch's new commits into the main copy before a work

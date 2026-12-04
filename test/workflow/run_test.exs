@@ -87,10 +87,6 @@ defmodule Workflow.RunTest do
         {"git", ["rev-parse", "HEAD"]} ->
           {"c#{commits}\n", 0}
 
-        # No story file changed in these checkouts.
-        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
-          {"", 0}
-
         {"git", ["merge" | _]} ->
           {"", 0}
 
@@ -687,22 +683,24 @@ defmodule Workflow.RunTest do
   defp stopped(dir),
     do: (Path.join([dir, "workflow", "i1.json"]) |> File.read!() |> Jason.decode!())["stopped"]
 
-  test "no-stalls: criterion 2 - an agent still on its step when the handoffs are spent is stopped",
+  test "bounces: a coder flipping between two trees, each sent back by a failed certify, waits on its owner after eight send-backs",
        %{tmp_dir: dir} do
-    work = checkout(dir, 0, 0) |> Map.put("agent", %{"provider" => "claude-code"})
+    file = Path.join(works_dir(dir), "i1.json")
+    # Committed, and its checks fail: certify sends every turn back to the coder.
+    work = checkout(dir, 1, 1) |> Map.put("agent", %{"provider" => "claude-code"})
     test = self()
 
-    # Each turn leaves a new tree with no commit on the branch, so it is never the same step sent again.
+    # Each turn flips the tree between two, so no tree is ever the same twice running.
     {:ok, turns} = Agent.start_link(fn -> 0 end)
     cmd = Application.get_env(:workflow, :cmd)
 
     Application.put_env(:workflow, :cmd, fn
-      "git", ["rev-parse", "HEAD^{tree}"], _opts -> {"t0-#{Agent.get(turns, & &1)}\n", 0}
+      "git", ["rev-parse", "HEAD^{tree}"], _opts -> {"t#{rem(Agent.get(turns, & &1), 2)}\n", 0}
       command, args, opts -> cmd.(command, args, opts)
     end)
 
-    Application.put_env(:workflow, :agents_run, fn _step, _work ->
-      send(test, :ran)
+    Application.put_env(:workflow, :agents_run, fn step, _work ->
+      send(test, {:ran, step.name})
       Agent.update(turns, &(&1 + 1))
       {%{}, nil}
     end)
@@ -710,18 +708,76 @@ defmodule Workflow.RunTest do
     on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
 
     capture_log(fn ->
-      assert {%{name: "fix"}, "started"} = Workflow.Run.start(work)
+      assert {%{name: "certify"}, "started"} = Workflow.Run.start(work)
       settled()
-      # The first turn, then one per handoff.
-      for _ <- 1..31, do: assert_received(:ran)
-      refute_received :ran
     end)
 
+    # The first turn is already a send-back, so seven run and the eighth waits.
+    for _ <- 1..7, do: assert_received({:ran, "fix"})
+    refute_received {:ran, _}
+
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
-    assert reason =~ "handoffs"
+    assert reason =~ "waiting on its owner"
+    assert reason =~ "sent back 8 times"
+    refute File.exists?(file)
   end
 
-  test "same-step: a step sent to the same agent a third time with the same tree and note is not sent; the work waits and says why",
+  test "bounces: a work whose ci is told red again and again, each in a run of its own, waits on its owner after eight send-backs",
+       %{tmp_dir: dir} do
+    works_dir(dir)
+    work = checkout(dir, 1, 0) |> Map.put("agent", %{"provider" => "claude-code"})
+    test = self()
+
+    # Each coder turn moves the tree, so certify, review and promote run again and
+    # the work waits at ci for the next event.
+    {:ok, trees} = Agent.start_link(fn -> 1 end)
+    cmd = Application.get_env(:workflow, :cmd)
+
+    Application.put_env(:workflow, :cmd, fn
+      "git", ["rev-parse", "HEAD^{tree}"], _opts -> {"t#{Agent.get(trees, & &1)}\n", 0}
+      command, args, opts -> cmd.(command, args, opts)
+    end)
+
+    Application.put_env(:workflow, :agents_run, fn step, _work ->
+      send(test, {:ran, step.name})
+      if step.name == "fix", do: Agent.update(trees, &(&1 + 1))
+      {%{"status" => "pass"}, nil}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
+
+    capture_log(fn ->
+      assert {%{name: "certify"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    assert_received {:ran, "review"}
+
+    # Seven reds each send it back to the coder and on to ci again.
+    for _ <- 1..7 do
+      capture_log(fn ->
+        assert Workflow.Run.event("i1", "ci", %{"verdict" => "red", "failing" => ["t1"]}) == :ok
+        settled()
+      end)
+
+      assert_received {:ran, "fix"}
+      assert_received {:ran, "review"}
+      assert stopped(dir) == nil
+    end
+
+    # The eighth is not sent to the coder: the work waits on its owner.
+    capture_log(fn ->
+      assert Workflow.Run.event("i1", "ci", %{"verdict" => "red", "failing" => ["t1"]}) == :ok
+      settled()
+    end)
+
+    refute_received {:ran, _}
+    assert %{"step" => "fix", "reason" => reason} = stopped(dir)
+    assert reason =~ "waiting on its owner"
+    assert reason =~ "sent back 8 times"
+  end
+
+  test "bounces: a step sent to the same agent again and again with nothing moved waits on its owner after eight send-backs; the work says why",
        %{tmp_dir: dir} do
     file = Path.join(works_dir(dir), "i1.json")
     work = checkout(dir, 0, 0) |> Map.put("agent", %{"provider" => "claude-code"})
@@ -740,13 +796,13 @@ defmodule Workflow.RunTest do
         settled()
       end)
 
-    assert_received {:ran, "fix"}
-    assert_received {:ran, "fix"}
+    # The first turn, then seven send-backs; the eighth is not sent.
+    for _ <- 1..8, do: assert_received({:ran, "fix"})
     refute_received {:ran, _}
 
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
     assert reason =~ "waiting on its owner"
-    assert reason =~ "third time"
+    assert reason =~ "sent back 8 times"
     assert %{stopped: %{"reason" => ^reason}} = Workflow.Run.look(work)
     assert log =~ "waiting on its owner"
     # Waiting: no longer in flight, so a restart does not send it again.
@@ -775,7 +831,7 @@ defmodule Workflow.RunTest do
     assert said =~ "fix turn by the coder ended: #{words}"
 
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
-    assert reason =~ "third time"
+    assert reason =~ "sent back 8 times"
     assert reason =~ words
   end
 

@@ -45,10 +45,6 @@ defmodule Workflow.RouterTest do
         {"git", ["rev-parse", "HEAD"]} ->
           {"c0\n", 0}
 
-        # No story file changed in these checkouts.
-        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
-          {"", 0}
-
         {"git", ["merge" | _]} ->
           {"", 0}
 

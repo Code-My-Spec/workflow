@@ -67,7 +67,7 @@ defmodule Workflow.Manager do
   in an issue with the failure's text, without asking anyone. The loop is not a person and will \
   not say go ahead. Ask only about what a person must decide.
 
-  A failure of the loop itself (a step sent back three times with the same tree and note) is not a fault in this app, and no \
+  A failure of the loop itself (a work sent back eight times) is not a fault in this app, and no \
   coder here can fix it: tell the person in plain words and never hand it in as an issue in this \
   app. Hand in an issue only for a failure of the app's own code or checks.
 

@@ -54,10 +54,14 @@ defmodule Workflow.Run do
     {"demo", "approve", "approve", "reject"}
   ]
 
-  # A coder and a reviewer that never agree would hand the work back and forth forever.
-  # Thirty, since a story spends two a criterion before its first review: eight ran
-  # out on a four-criterion story's first send-back.
-  @handoffs 30
+  # How often one run sends a work back before it waits on its owner: a later step
+  # failing it, or its agent left on the same step. Seen live: QA sent back to the
+  # same step five times in forty seconds; a coder flipping between two trees
+  # (promote refused, revert, review failed, restore) six times in two minutes.
+  # Eight, since a progressing work is sent back a few times by right: a retry on
+  # a criterion's failing test, a failed review, a red gate. Moving on to the next
+  # criterion is no send-back, so a long work is never parked for its length.
+  @bounces 8
 
   @again "Your last turn ended with the work still on this step and nothing changed."
 
@@ -473,7 +477,7 @@ defmodule Workflow.Run do
            Enum.find(Workflow.Template.steps(template(kind)), &(&1.actor == :coder)) do
       case Workflow.Parts.ci(snapshot, coder.name) do
         :done -> {:landed, nil}
-        {:to, _back, %{note: note}} -> {:landed, agent_step(coder, note)}
+        {:to, _back, %{note: note}} -> {:landed, agent_step(coder, note) |> Map.put(:back, true)}
         %{note: note} -> {:landed, Map.put(Workflow.Parts.ci_step(), :note, note)}
       end
     else
@@ -615,7 +619,7 @@ defmodule Workflow.Run do
 
              if step.actor == :system,
                do: system(work),
-               else: turn(step, work, @handoffs)
+               else: turn(step, work)
            end,
            [node()],
            0
@@ -666,7 +670,7 @@ defmodule Workflow.Run do
 
       %{agent: _} = step ->
         case Agents.provider(step, work) do
-          {:ok, _provider} -> turn(step, work, @handoffs)
+          {:ok, _provider} -> turn(step, work)
           :none -> land(work, landed(step))
           {:error, reason} -> stop(work, step, "not started: #{reason}")
         end
@@ -708,64 +712,51 @@ defmodule Workflow.Run do
     end
   end
 
-  defp turn(step, %{"id" => id, "root" => root} = work, handoffs, sent \\ nil) do
+  # How often the work was sent back is kept with it in flight, so a run an event
+  # starts (a red ci) counts on; with the last agent's final words, for the stop note.
+  defp turn(step, %{"id" => id, "root" => root} = work) do
     # The branch's commits before the agent's turn, to tell whether it made one.
-    {from, tree} =
+    from =
       case Checkout.snapshot(root, id) do
-        %{commits: commits, head: head} -> {commits, head}
-        _no_git -> {nil, nil}
+        %{commits: commits} -> commits
+        _no_git -> nil
       end
 
-    # Seen live: QA sent back to the same step five times in forty seconds, the
-    # tree unchanged. A third send of the same step at the same tree waits instead.
-    seen =
-      {step.actor, step.name, tree,
-       step.note && String.replace_prefix(step.note, "#{@again}\n\n", "")}
+    bounces = (work["bounces"] || 0) + if(step[:back], do: 1, else: 0)
+    work = Map.put(work, "bounces", bounces)
+    parked? = bounces >= @bounces
 
-    # The last agent's final words are carried along, for the stop note.
-    {times, words} =
-      case sent do
-        {^seen, times, words} -> {times + 1, words}
-        {_other, _times, words} -> {1, words}
-        nil -> {1, nil}
-      end
-
-    if times < 3, do: say(work, "#{step.name} started (#{step.actor})")
+    unless parked?, do: say(work, "#{step.name} started (#{step.actor})")
     # Whose turn it is, kept in flight so a restart gives it back (see `kept_turn/2`).
     fly(Map.put(work, "turn", %{"step" => step.name, "note" => step.note}))
     report(work)
 
-    case times < 3 && agent_turn(step, work) do
+    case not parked? && agent_turn(step, work) do
       false ->
-        wait(
-          work,
-          step,
-          "sent to the #{step.actor} a third time with the same tree and note" <> told(words)
-        )
+        wait(work, step, "sent back #{@bounces} times" <> told(work["said"]))
 
       {:error, error} ->
         stop(work, step, "parked: its run ended in error twice: #{inspect(error)}")
 
       decided ->
-        turned(step, work, handoffs, decided, from, {seen, times, words})
+        turned(step, work, decided, from)
     end
   end
 
   # A work stopped for good while its agent's turn ran: nothing more is done in it.
-  defp turned(step, work, handoffs, decided, from, sent) do
+  defp turned(step, work, decided, from) do
     if cancelled?(work),
       do: land(work, landed(:cancelled)),
-      else: turned!(step, work, handoffs, decided, from, sent)
+      else: turned!(step, work, decided, from)
   end
 
-  defp turned!(step, %{"id" => id, "root" => root} = work, handoffs, decided, from, sent) do
+  defp turned!(step, %{"id" => id, "root" => root} = work, decided, from) do
+    # Seen live: a coder's turn that changed nothing logged no reason at all.
+    {words, decided} = Map.pop(decided, "said")
+    work = if words, do: Map.put(work, "said", words), else: work
     # Seen live: the turn's record outlived the turn, so a work left with its owner
     # was reported on its agent's step and the server never offered the decision.
     fly(work)
-    # Seen live: a coder's turn that changed nothing logged no reason at all.
-    {words, decided} = Map.pop(decided, "said")
-    {seen, times, last} = sent
-    sent = {seen, times, words || last}
     # What an agent decided is its step's result, at the tree it decided it at.
     if decided != %{}, do: Checkout.record(root, id, step.name, decided)
     # A turn on `work`, or an interview's own step, was given any rejection note
@@ -786,12 +777,9 @@ defmodule Workflow.Run do
     # `system/1` takes it: to the coder, else stopped saying what git says.
     case uncommitted(step, root, id) || to_coder(step(work), work) do
       # An agent's step again: an agent that moved nothing is told so, not left
-      # sitting on it; the handoffs bound how often.
-      %{agent: _} = next when handoffs > 0 ->
-        turn(again(next, step), work, handoffs - 1, sent)
-
-      %{agent: _} = left ->
-        stop(work, left, "stopped: its #{@handoffs} handoffs are spent" <> told(elem(sent, 2)))
+      # sitting on it; `@bounces` bounds how often.
+      %{agent: _} = next ->
+        turn(again(next, step), work)
 
       %{actor: :system} = left ->
         stop(work, left, dirty(root))
@@ -1286,9 +1274,11 @@ defmodule Workflow.Run do
       Project.get(:works_dir) ||
         Path.join([System.user_home!(), ".workflow", "works"])
 
-  # The same step with the same note, as it was or as already told again, is nothing moved.
+  # The same step again is a send-back. With the same note, as it was or as
+  # already told again, nothing moved, and the agent is told so.
   defp again(%{name: name, note: note} = next, %{name: name, note: said}) do
     told = "#{@again}\n\n#{note}"
+    next = Map.put(next, :back, true)
     if said in [note, told], do: %{next | note: told}, else: next
   end
 

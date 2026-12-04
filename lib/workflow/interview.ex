@@ -86,7 +86,7 @@ defmodule Workflow.Interview do
 
     case Enum.find_value(written, &refused(root, &1)) do
       nil when snapshot.commits > 0 ->
-        root |> Checkout.promote(snapshot, id, [], true) |> Map.put("written", written)
+        root |> Checkout.promote(snapshot, id) |> Map.put("written", written)
 
       nil ->
         refused("Nothing is committed. Write the files, commit them with git, and pass again.")
