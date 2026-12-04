@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Runs an environment's DevOps from the project's devops.yml and writes its
+# evidence as one CTRF JSON report.
+#
+#   devops apply <environment>   each tool in order: its apply, then its probe
+#   devops check <environment>   each tool in order: its probe only
+#
+# Reads ./devops.yml (DEVOPS_FILE to point elsewhere), resolved by resolve.exs
+# to tools/<concept>/<provider>/{apply,probe} beside this bin/ directory; a
+# line with no script is refused by name before any script runs. Each script
+# is called as `<script> <environment> [fact ...] [setting ...]`.
+#
+# Every tool is run, even after one fails. A tool fails when its apply or its
+# probe exits non-zero; a tool whose apply failed is not probed. The run exits
+# 0 when every tool passed and 1 when any failed.
+#
+# Evidence: one CTRF report (Common Test Report Format, ctrf.io) per run, at
+# .code_my_spec/evidence/<reportId>.ctrf.json under the directory the script
+# runs in (the project), the same folder and naming the ExUnit CTRF formatter
+# uses. One test per tool: name <environment>/<concept>/<provider>, status
+# passed or failed, duration in ms, and on a fail a message naming what failed
+# with the tool's own words. results.environment.extra carries the action, the
+# environment, the run id and the context devops/<environment>/<run id>.
+#
+# Facts: a script's JSON event lines that carry a `facts` object (the tools'
+# own output, for example {"event":"pass","facts":{"address":"..."}}) are
+# collected, and every later script is given them as `<name>=<value>`
+# arguments, before the line's own settings so a setting wins.
+set -euo pipefail
+
+usage() {
+  echo "usage: devops apply|check <environment>" >&2
+  exit 2
+}
+
+[ "$#" -eq 2 ] || usage
+action="$1"
+environment="$2"
+case "$action" in apply | check) ;; *) usage ;; esac
+
+bin="$(cd "$(dirname "$0")" && pwd)"
+root="$(dirname "$bin")"
+file="${DEVOPS_FILE:-devops.yml}"
+
+if ! resolved="$(elixir "$bin/resolve.exs" "$file")"; then
+  printf '%s\n' "$resolved" >&2
+  exit 1
+fi
+
+steps="$(printf '%s\n' "$resolved" |
+  jq -c --arg e "$environment" 'select(.event == "step" and .environment == $e)')"
+
+if [ -z "$steps" ]; then
+  echo "devops.yml names no concept for $environment" >&2
+  exit 1
+fi
+
+run_id="${DEVOPS_RUN_ID:-${GITHUB_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}}"
+export DEVOPS_RUN_ID="$run_id"
+
+# Milliseconds since the epoch (bash 5's EPOCHREALTIME, else whole seconds).
+now_ms() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    local t="${EPOCHREALTIME/[,.]/}"
+    echo "${t:0:${#t}-3}"
+  else
+    echo "$(date +%s)000"
+  fi
+}
+
+uuid() {
+  if command -v uuidgen >/dev/null; then
+    uuidgen | tr 'A-F' 'a-f'
+  else
+    cat /proc/sys/kernel/random/uuid
+  fi
+}
+
+facts='{}'
+out="$(mktemp)"
+tests="$(mktemp)"
+trap 'rm -f "$out" "$tests"' EXIT
+
+# Adds the facts in the last script's output to the ones so far.
+collect_facts() {
+  facts="$(jq -R 'fromjson? | objects | .facts? | objects' "$out" |
+    jq -s -c --argjson so_far "$facts" 'reduce .[] as $f ($so_far; . + $f)')"
+}
+
+fact_args() {
+  printf '%s\n' "$facts" |
+    jq -r 'to_entries[] | "\(.key)=\(.value | if type == "string" then . else tojson end)"'
+}
+
+# Runs one script, shows its output and leaves it in $out; returns its status.
+run_script() {
+  local script="$1"
+  shift
+  echo "devops: $script $*" >&2
+  set +e
+  "$root/$script" "$@" </dev/null >"$out" 2>&1
+  local status=$?
+  set -e
+  cat "$out"
+  collect_facts
+  return "$status"
+}
+
+# Appends one CTRF test for a tool to $tests.
+record() {
+  local name="$1" status="$2" started="$3" message="${4:-}"
+  jq -n -c --arg name "$name" --arg status "$status" --arg message "$message" \
+    --argjson duration "$(($(now_ms) - started))" '
+    {name: $name, status: $status, duration: $duration, suite: ["devops"]}
+    + (if $message == "" then {} else {message: $message} end)' >>"$tests"
+}
+
+start="$(now_ms)"
+
+while IFS= read -r step <&3; do
+  [ -n "$step" ] || continue
+  name="$(printf '%s\n' "$step" | jq -r '.id')"
+  settings=()
+  while IFS= read -r setting; do
+    [ -n "$setting" ] && settings+=("$setting")
+  done < <(printf '%s\n' "$step" | jq -r '.settings[]')
+
+  started="$(now_ms)"
+  failed=""
+
+  for phase in apply probe; do
+    [ "$phase" = apply ] && [ "$action" = check ] && continue
+    script="$(printf '%s\n' "$step" | jq -r --arg p "$phase" '.[$p]')"
+    args=()
+    while IFS= read -r arg; do
+      [ -n "$arg" ] && args+=("$arg")
+    done < <(fact_args)
+
+    status=0
+    run_script "$script" "$environment" \
+      ${args[@]+"${args[@]}"} ${settings[@]+"${settings[@]}"} || status=$?
+
+    if [ "$status" -ne 0 ]; then
+      failed="$name $phase failed (exit $status): $script"$'\n'"$(tail -c 4000 "$out")"
+      break
+    fi
+  done
+
+  if [ -n "$failed" ]; then
+    record "$name" failed "$started" "$failed"
+  else
+    record "$name" passed "$started"
+  fi
+done 3<<<"$steps"
+
+stop="$(now_ms)"
+report_id="$(uuid)"
+evidence="$PWD/.code_my_spec/evidence"
+mkdir -p "$evidence"
+commit="$(git rev-parse --verify --quiet HEAD 2>/dev/null || true)"
+branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+
+jq -s \
+  --arg id "$report_id" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg action "$action" --arg environment "$environment" --arg run_id "$run_id" \
+  --arg commit "$commit" --arg branch "$branch" \
+  --argjson start "$start" --argjson stop "$stop" '
+  . as $tests
+  | def count($s): [$tests[] | select(.status == $s)] | length;
+  {
+    reportFormat: "CTRF",
+    specVersion: "0.3.0",
+    reportId: $id,
+    timestamp: $timestamp,
+    generatedBy: "devops",
+    results: {
+      tool: {name: "devops"},
+      summary: {
+        tests: ($tests | length), passed: count("passed"), failed: count("failed"),
+        skipped: 0, pending: 0, other: 0,
+        start: $start, stop: $stop, duration: ($stop - $start)
+      },
+      tests: $tests,
+      environment: (
+        (if $commit == "" then {} else {commit: $commit} end)
+        + (if $branch == "" then {} else {branchName: $branch} end)
+        + {extra: {
+            "devops.action": $action,
+            "devops.environment": $environment,
+            "devops.runId": $run_id,
+            "codemyspec.context": "devops/\($environment)/\($run_id)"
+          }})
+    }
+  }' "$tests" >"$evidence/$report_id.ctrf.json.tmp"
+mv "$evidence/$report_id.ctrf.json.tmp" "$evidence/$report_id.ctrf.json"
+echo "devops: evidence $evidence/$report_id.ctrf.json" >&2
+
+if jq -e 'select(.status == "failed")' "$tests" >/dev/null; then
+  exit 1
+fi
