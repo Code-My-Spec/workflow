@@ -176,7 +176,12 @@ defmodule Workflow.Eval do
 
     ask =
       Agents.ask_tool(fn questions ->
+        limit = state.step.agent[:rounds]
+
         Agent.get_and_update(asked, fn
+          nil when is_integer(limit) and length(state.rounds) >= limit ->
+            {{:error, "All #{limit} rounds are asked, and no more go to the person."}, nil}
+
           nil ->
             {{:ok, "Round #{length(state.rounds) + 1} is with the person. End your turn now."},
              questions}

@@ -26,7 +26,10 @@ defmodule Workflow.ApplicationTest do
   end
 
   test "the release's erts bin is taken off PATH, nothing else" do
-    assert Workflow.Application.without_release_erts("/r/erts-1/bin:/usr/bin:/r/bin", "/r/erts-1/bin") ==
+    assert Workflow.Application.without_release_erts(
+             "/r/erts-1/bin:/usr/bin:/r/bin",
+             "/r/erts-1/bin"
+           ) ==
              "/usr/bin:/r/bin"
 
     assert Workflow.Application.without_release_erts("/usr/bin", nil) == "/usr/bin"

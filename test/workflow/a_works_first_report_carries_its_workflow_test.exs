@@ -7,7 +7,8 @@ defmodule Workflow.AWorksFirstReportCarriesItsWorkflowTest do
   alias Workflow.Checkout
 
   setup %{tmp_dir: dir} do
-    was = for key <- [:server, :manager, :works_dir], do: {key, Application.get_env(:workflow, key)}
+    was =
+      for key <- [:server, :manager, :works_dir], do: {key, Application.get_env(:workflow, key)}
 
     on_exit(fn ->
       for {key, value} <- was do

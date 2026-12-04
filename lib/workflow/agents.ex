@@ -423,18 +423,19 @@ defmodule Workflow.Agents do
 
   # The product manager's questions go to the person as a round on the work's
   # page; the work then waits on its `answers` event (`Workflow.Interview`).
-  defp ask(%{asks: true}, %{"id" => id, "root" => root}) do
+  defp ask(%{asks: true} = agent, %{"id" => id, "root" => root}) do
     [
       ask_tool(fn questions ->
-        case Workflow.Server.call("ask", %{"work" => id, "questions" => questions}) do
-          {:ok, %{"round" => _n} = reply} ->
-            Workflow.Interview.asked(root, id, reply, questions)
+        with :ok <- Workflow.Interview.room(root, id, agent[:rounds]),
+             {:ok, %{"round" => _n} = reply} <-
+               Workflow.Server.call("ask", %{"work" => id, "questions" => questions}) do
+          Workflow.Interview.asked(root, id, reply, questions)
 
-            {:ok,
-             "Round #{reply["round"]} is with the person at #{reply["url"]}. End your turn now."}
-
-          refused ->
-            {:error, "The round was not taken: #{inspect(refused)}"}
+          {:ok,
+           "Round #{reply["round"]} is with the person at #{reply["url"]}. End your turn now."}
+        else
+          {:error, "" <> why} -> {:error, why}
+          refused -> {:error, "The round was not taken: #{inspect(refused)}"}
         end
       end)
     ]

@@ -36,6 +36,26 @@ defmodule Workflow.InterviewTest do
     assert note =~ "Answer: Renters"
   end
 
+  test "an interview asks three rounds and is told the third was the last; personas name no limit",
+       %{
+         tmp_dir: root
+       } do
+    answer = [%{"title" => "Who is it for?", "answer" => "Renters"}]
+    three = %{"rounds" => for(n <- 1..3, do: asked(n, answer))}
+
+    assert %{name: "interview", note: note} = current(three)
+    assert note =~ "That was the last round"
+    assert %{note: more} = current(three, {Interview, "personas"})
+    assert more =~ "Ask the next round"
+
+    System.cmd("git", ["init", "-q"], cd: root)
+    Checkout.update(root, "w", fn _ -> three end)
+    assert {:error, refused} = Interview.room(root, "w", 3)
+    assert refused =~ "no more go to the person"
+    assert Interview.room(root, "w", nil) == :ok
+    assert Interview.room(root, "w", 4) == :ok
+  end
+
   test "a rejection still owed goes to the interview's agent, even where it passed at the tree" do
     passed = %{
       "rounds" => [asked(1, [])],

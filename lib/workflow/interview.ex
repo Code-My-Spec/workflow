@@ -32,7 +32,7 @@ defmodule Workflow.Interview do
       not is_map_key(step[:agent] || %{}, :decides) and rounds != [] -> :done
       rejected = get_in(snapshot, [:results, "rejected"]) -> %{note: rejected(rejected)}
       Parts.found(snapshot, "interview")["status"] == "pass" -> :done
-      true -> %{note: note(rounds)}
+      true -> %{note: note(rounds, get_in(step, [:agent, :rounds]))}
     end
   end
 
@@ -179,24 +179,45 @@ defmodule Workflow.Interview do
     "The person answered. Every round so far:\n\n" <> Enum.join(said, "\n\n")
   end
 
-  # Three rounds: the person's time is the cost, and a fourth has not earned it.
-  @rounds 3
-
-  defp note([]),
+  # A step that names `rounds` asks no more than that many: the person's time is
+  # the cost. One that names none (the design system's, the personas') asks as
+  # many as its own brief walks.
+  defp note([], _limit),
     do: "The person asked for this. Start on it, and send your first round with `ask`."
 
-  defp note(rounds) when length(rounds) >= @rounds do
+  defp note(rounds, limit) when is_integer(limit) and length(rounds) >= limit do
     answers(rounds) <>
       "\n\nThat was the last round. Decide whatever is still open yourself, write each " <>
       "call down, commit your files, and call `decide` with pass."
   end
 
-  defp note(rounds) do
+  defp note(rounds, limit) when is_integer(limit) do
     answers(rounds) <>
       "\n\nCarry on from these answers. If they changed anything, or opened something " <>
       "you cannot settle yourself, send another round with `ask`. If they accepted it as " <>
       "it stands, commit your files and call `decide` with pass."
   end
+
+  defp note(rounds, _none) do
+    answers(rounds) <>
+      "\n\nAsk the next round with `ask`, or, with nothing more to ask, write the file, " <>
+      "commit it, and call `decide` with pass."
+  end
+
+  @doc "Whether the work may ask another round under its step's limit of `rounds`, if it names one."
+  @spec room(String.t(), String.t(), pos_integer() | nil) :: :ok | {:error, String.t()}
+  def room(root, id, limit) when is_integer(limit) do
+    asked = length(Checkout.update(root, id, & &1)["rounds"] || [])
+
+    if asked < limit,
+      do: :ok,
+      else:
+        {:error,
+         "All #{limit} rounds are asked, and no more go to the person. Decide what is still " <>
+           "open yourself, write each call down, commit your files, and call `decide` with pass."}
+  end
+
+  def room(_root, _id, _none), do: :ok
 
   # The story and journey files the branch changes against the main copy's branch.
   defp written(root, main) when is_binary(main) do
