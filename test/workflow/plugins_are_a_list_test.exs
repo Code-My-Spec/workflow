@@ -138,4 +138,30 @@ defmodule Workflow.PluginsAreAListTest do
 
     assert Plugin.tests() == [".", "e2e"]
   end
+
+  test "a plugin's check for a kind of work runs after certify and its red output fails the step",
+       %{tmp_dir: tmp} do
+    core = plugin(tmp, "core")
+
+    web =
+      plugin(tmp, "web", %{
+        "checks/page-design" => "echo \"$WORKFLOW_MAIN in $(basename \"$PWD\")\"; exit 1\n"
+      })
+
+    use_plugins([core, web])
+    root = Path.join(tmp, "copy")
+    File.mkdir_p!(root)
+    passed = %{"status" => "passed", "dir" => "x"}
+
+    assert Plugin.checks("page-design") == [Path.join(web, "checks/page-design")]
+    assert Plugin.checks("story") == []
+    assert Plugin.checks("../x") == []
+
+    assert Workflow.Checkout.checks(root, nil, "main", "story", passed) == passed
+
+    assert %{"status" => "failed", "note" => note, "dir" => "x"} =
+             Workflow.Checkout.checks(root, nil, "main", "page-design", passed)
+
+    assert note =~ "main in copy"
+  end
 end

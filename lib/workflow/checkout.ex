@@ -778,6 +778,25 @@ defmodule Workflow.Checkout do
     end
   end
 
+  @doc """
+  The plugins' own checks for a work of `kind` (`Workflow.Plugin.checks/1`), run
+  with `sh` in `dir` of the checkout once certify passed there, in order, with
+  the plugins' env and the main branch as `WORKFLOW_MAIN`: `passed` when every
+  one exits 0, else failed with the first red one's output as the note.
+  """
+  @spec checks(String.t(), String.t() | nil, String.t(), String.t() | nil, map()) :: map()
+  def checks(root, dir, main, kind, passed) do
+    project = Path.join(root, dir || ".")
+    env = recipe_env([{"WORKFLOW_MAIN", main}])
+
+    Enum.find_value(Workflow.Plugin.checks(kind), passed, fn script ->
+      case cmd("sh", [script], cd: project, stderr_to_stdout: true, env: env) do
+        {_out, 0} -> nil
+        {out, _red} -> Map.merge(passed, %{"status" => "failed", "note" => note(out)})
+      end
+    end)
+  end
+
   @doc "Analyses `dir` of the checkout as it stands, with the recipe run, for the work `id`."
   @spec test(String.t(), String.t() | nil, String.t()) :: map()
   def test(root, dir, id), do: analyse(root, dir, "run", [], nil, "run/#{id}")

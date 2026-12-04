@@ -108,6 +108,22 @@ defmodule Workflow.Plugin do
     end
   end
 
+  @doc """
+  The plugins' checks for a work of `kind`: each plugin's file `checks/<kind>`,
+  in order. The loop runs them after the project's own certify passes
+  (`Workflow.Checkout.checks/5`), so a plugin can hold a kind of work to a rule
+  of its stack that no project recipe knows.
+  """
+  @spec checks(String.t() | nil) :: [String.t()]
+  def checks("" <> kind) do
+    if kind =~ ~r/\A[a-z0-9-]+\z/,
+      do:
+        for(dir <- dirs(), path = Path.join([dir, "checks", kind]), File.regular?(path), do: path),
+      else: []
+  end
+
+  def checks(_none), do: []
+
   @doc "A plugin folder's name: the `name` in its plugin.json, else its folder's name."
   @spec name(String.t()) :: String.t()
   def name(dir) do
