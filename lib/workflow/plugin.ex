@@ -27,7 +27,9 @@ defmodule Workflow.Plugin do
 
   @doc """
   Takes the plugins the server names for the calling process's project, each a
-  packaged plugin's name (`packaged/1`), in place of the config file's: `:ok`,
+  plugin's name, in place of the config file's list: a config file's plugin of
+  that name (so a project can run a plugin from its own checkout), else the
+  packaged one (`packaged/1`): `:ok`,
   or `{:error, why}` naming the first that is not packaged here, with nothing
   changed. An empty list or nil goes back to the config file's.
   """
@@ -38,8 +40,14 @@ defmodule Workflow.Plugin do
 
     case names do
       [_ | _] ->
-        case Enum.find(names, &(not is_binary(&1) or packaged(&1) == nil)) do
-          nil -> :persistent_term.put(key, Enum.map(names, &packaged/1))
+        own = List.wrap(Workflow.Project.get(:plugin))
+
+        find = fn name ->
+          is_binary(name) && (Enum.find(own, &(name(&1) == name)) || packaged(name))
+        end
+
+        case Enum.find(names, &(!find.(&1))) do
+          nil -> :persistent_term.put(key, Enum.map(names, find))
           missing -> {:error, "the plugin #{inspect(missing)} is not packaged with this loop"}
         end
 

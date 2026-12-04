@@ -114,6 +114,19 @@ defmodule Workflow.PluginsAreAListTest do
     assert Plugin.dirs() == [mine]
   end
 
+  test "a plugin the server names comes from the project's own folder of that name, before the packaged one",
+       %{tmp_dir: tmp} do
+    packaged = Path.join(tmp, "packaged")
+    plugin(packaged, "core")
+    ash = plugin(packaged, "ash")
+    own_core = plugin(Path.join(tmp, "repo"), "core")
+    Application.put_env(:workflow, :plugins_dir, packaged)
+    use_plugins([own_core])
+
+    assert :ok = Plugin.tell(["core", "ash"])
+    assert Plugin.dirs() == [own_core, ash]
+  end
+
   test "tests are where the plugins say, and under test with none saying", %{tmp_dir: tmp} do
     use_plugins([plugin(tmp, "core")])
     assert Plugin.tests() == ["test"]
