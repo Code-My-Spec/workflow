@@ -3,7 +3,8 @@ defmodule Mix.Tasks.Workflow.Eval do
   Measures an interview: runs the product manager against a scenario's scripted
   person (`Workflow.Eval`) and writes each run beside the scenario, as
   `runs/<n>.json`. It calls real models on this machine's `claude` login, and
-  asserts nothing.
+  asserts nothing. The product manager and the judge run on Opus, the product manager's own model, unless `--model`
+  names another; the person and the chat on Sonnet.
 
       mix workflow.eval evals/interview/tool-library
       mix workflow.eval evals/interview/tool-library --runs 10

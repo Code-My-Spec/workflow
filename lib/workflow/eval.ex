@@ -25,7 +25,8 @@ defmodule Workflow.Eval do
   alias Workflow.Agents
   alias Workflow.Interview
 
-  @model "claude-fable-5-2"
+  # The product manager's own model.
+  @model "claude-opus-5-5"
   # A round past this is a run that never ends, not a measurement.
   @most_rounds 12
 

@@ -167,7 +167,7 @@ defmodule Workflow.InterviewTest do
       inspect(config, limit: :infinity)
     end
 
-    assert model.(:product) =~ "claude-fable-5-2"
+    assert model.(:product) =~ "claude-opus-5-5"
     assert model.(:designer) =~ "claude-opus-4-7"
     refute model.(:coder) =~ "claude-opus-4-7"
   end
