@@ -58,8 +58,6 @@ defmodule Workflow.Interview do
     end
   end
 
-  defp passed?(snapshot, step), do: Parts.found(snapshot, step)["status"] == "pass"
-
   # An open round blocks the work whatever the product manager decided.
   def status(%{name: "answers"}, snapshot) do
     case open(rounds(snapshot)) do
@@ -202,4 +200,6 @@ defmodule Workflow.Interview do
   end
 
   defp refused(note), do: %{"status" => "refused", "note" => note}
+
+  defp passed?(snapshot, step), do: Parts.found(snapshot, step)["status"] == "pass"
 end

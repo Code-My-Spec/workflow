@@ -811,15 +811,6 @@ defmodule Workflow.Run do
 
   defp left(work, %{actor: :external} = step), do: parked(work, step)
 
-  defp written(%{"root" => root, "id" => id}) do
-    with %{head: head, results: results} <- Checkout.snapshot(root, id),
-         [_ | _] = written <- get_in(results, [head, "promote", "written"]) do
-      written
-    else
-      _none -> []
-    end
-  end
-
   defp left(%{"id" => id} = work, left) do
     # Read before the work ends, handed in after: its checkout goes as it lands.
     written = if is_nil(left), do: written(work), else: []
@@ -1303,4 +1294,13 @@ defmodule Workflow.Run do
   # `Agents.run/2`, or what a test puts in its place.
   defp agents_run(step, work),
     do: Application.get_env(:workflow, :agents_run, &Agents.run/2).(step, work)
+
+  defp written(%{"root" => root, "id" => id}) do
+    with %{head: head, results: results} <- Checkout.snapshot(root, id),
+         [_ | _] = written <- get_in(results, [head, "promote", "written"]) do
+      written
+    else
+      _none -> []
+    end
+  end
 end

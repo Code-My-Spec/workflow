@@ -288,6 +288,8 @@ defmodule Workflow.StoryFile do
     end
   end
 
+  def criteria(work), do: work["criteria"]
+
   @doc "A rule's scenarios that are built: those marked `enforce: true`."
   @spec built(term()) :: [map()]
   def built(rule) do
@@ -314,8 +316,6 @@ defmodule Workflow.StoryFile do
         "Mark true only the one or two the story is not worth having without. Nothing was started."
     end
   end
-
-  def criteria(work), do: work["criteria"]
 
   @doc """
   A story's criteria as `criteria/1` gives them, each followed by the ids of its
