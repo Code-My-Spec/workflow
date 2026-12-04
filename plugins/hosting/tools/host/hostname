@@ -1,0 +1,94 @@
+#!/usr/bin/env elixir
+# Sets the custom hostname a hosted environment of this project is served on
+# as well as its own placement's name, and records it for that environment.
+#
+#   hostname <environment> <hostname>
+#
+# <hostname> must be dev.<domain> or uat.<domain> (e.g. dev.example.com);
+# anything else is refused before the server is called. The server records it
+# for the environment, through POST /api/devops/hostname, which runs only for
+# the caller's own project; the environment's next provision writes it into
+# its deploy inputs (CUSTOM_HOSTNAME), so its deploy serves it. When the
+# server names the environment's own hostname, the answer carries the DNS
+# record to add: a DNS-only (not proxied) CNAME from <hostname> to it.
+#
+# One JSON event per line: start, then pass or fail; exit 0 pass, 1 fail,
+# 2 usage. The token is the one lib/server_call.exs reads (CMS_TOKEN or
+# CMS_DEPLOY_KEY) and is never printed.
+
+Code.require_file("../../lib/server_call.exs", __DIR__)
+
+alias Devops.ServerCall
+
+tool = "host/hostname"
+usage = "usage: hostname <environment> <hostname>"
+rule = "the hostname must be dev.<domain> or uat.<domain>"
+
+allowed? = fn hostname ->
+  Regex.match?(~r/\A(dev|uat)\.[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\z/, hostname)
+end
+
+request =
+  case ServerCall.args(System.argv()) do
+    {:ok, environment, %{"words" => [hostname]} = settings} when map_size(settings) == 1 ->
+      hostname = hostname |> String.trim() |> String.trim_trailing(".") |> String.downcase()
+
+      if allowed?.(hostname),
+        do: {:ok, environment, %{"environment" => environment, "hostname" => hostname}},
+        else: {:refused, environment, hostname}
+
+    _ ->
+      :usage
+  end
+
+case request do
+  {:ok, environment, body} ->
+    ServerCall.emit("start", Map.put(body, "tool", tool))
+
+    case ServerCall.post("/api/devops/hostname", body) do
+      {:ok, data} ->
+        record =
+          case data["hostname"] do
+            target when is_binary(target) and target != "" ->
+              %{"type" => "CNAME", "name" => body["hostname"], "content" => target, "proxied" => false}
+
+            _ ->
+              nil
+          end
+
+        message =
+          case record do
+            nil ->
+              "#{body["hostname"]} is recorded for #{environment}; provision #{environment} to serve it"
+
+            %{"name" => name, "content" => target} ->
+              "#{name} is recorded for #{environment}; provision #{environment} to serve it, " <>
+                "and add the DNS record CNAME #{name} -> #{target}, DNS-only (not proxied)"
+          end
+
+        ServerCall.finish(:pass, %{
+          "tool" => tool,
+          "environment" => environment,
+          "message" => message,
+          "facts" => %{
+            "environment" => environment,
+            "hostname" => body["hostname"],
+            "state" => data["state"],
+            "dns_record" => record
+          }
+        })
+
+      {:error, text} ->
+        ServerCall.finish(:fail, %{"tool" => tool, "environment" => environment, "message" => text})
+    end
+
+  {:refused, environment, hostname} ->
+    ServerCall.finish(:fail, %{
+      "tool" => tool,
+      "environment" => environment,
+      "message" => "#{hostname} is refused: #{rule}"
+    })
+
+  :usage ->
+    ServerCall.finish(:usage, %{"tool" => tool, "message" => usage})
+end
