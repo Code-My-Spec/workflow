@@ -27,7 +27,7 @@ defmodule Workflow.Application do
     # (`Workflow.Workflows`).
     with :ok <- Workflow.ConfigFile.load(),
          {:ok, _workflows} <- Workflow.Workflows.load_dir(Workflow.Workflows.dir()),
-         {:ok, _plugged} <- Workflow.Workflows.load_dir(Workflow.Workflows.plugin_dir()) do
+         {:ok, _plugged} <- Workflow.Workflows.load_dirs(Workflow.Workflows.plugin_dirs()) do
       Supervisor.start_link(tree(), strategy: :one_for_one, name: Workflow.Supervisor)
     else
       {:error, message} ->

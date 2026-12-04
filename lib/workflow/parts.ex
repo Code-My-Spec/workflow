@@ -219,11 +219,10 @@ defmodule Workflow.Parts do
 
   # No git: a part's tests are read straight off the tree that is checked out.
   defp named(%{"root" => root} = work, id, word, ids) do
-    dir = root |> Path.join(work["project"] || ".") |> Path.join("test")
+    here = Path.join(root, work["project"] || ".")
 
-    dir
-    |> Path.join("**/*")
-    |> Path.wildcard()
+    Workflow.Plugin.tests()
+    |> Enum.flat_map(&Path.wildcard(Path.join([here, &1, "**/*"])))
     |> Enum.filter(&File.regular?/1)
     |> Enum.flat_map(&numbers(File.read!(&1), id, word, ids))
     |> Enum.uniq()
@@ -256,8 +255,8 @@ defmodule Workflow.Parts do
   # The parts whose test a commit on the branch since it was cut from main added,
   # whichever turn made it; none when that cannot be read, and nothing with no main branch.
   defp committed(%{"root" => root} = work, id, word, ids, %{main: main}) when is_binary(main) do
-    test = Path.join(work["project"] || ".", "test")
-    args = ["log", "-p", "--no-merges", "--format=", "#{main}..HEAD", "--", test]
+    tests = Enum.map(Workflow.Plugin.tests(), &Path.join(work["project"] || ".", &1))
+    args = ["log", "-p", "--no-merges", "--format=", "#{main}..HEAD", "--"] ++ tests
 
     with true <- File.dir?(root),
          {log, 0} <-

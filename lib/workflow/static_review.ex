@@ -68,9 +68,9 @@ defmodule Workflow.StaticReview do
         ""
 
       tree ->
-        dir = Path.join(work["project"] || ".", "test")
+        dirs = Enum.map(Workflow.Plugin.tests(), &Path.join(work["project"] || ".", &1))
 
-        case Checkout.diff_stat(work["root"], tree, snapshot.head, dir) do
+        case Checkout.diff_stat(work["root"], tree, snapshot.head, dirs) do
           "" -> ""
           stat -> "Tests changed after QA last wrote them:\n#{stat}"
         end

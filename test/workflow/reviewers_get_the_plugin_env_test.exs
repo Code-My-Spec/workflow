@@ -84,7 +84,13 @@ defmodule Workflow.ReviewersGetThePluginEnvTest do
 
   test "reviewers-get-the-plugin-env: criterion 2 an agent's shell and a recipe get the plugin env from one place" do
     Application.put_env(:workflow, :plugin, "/some/plugin")
-    assert Workflow.Plugin.env() == [{"CODEMYSPEC_PLUGIN", "/some/plugin"}]
+
+    assert Workflow.Plugin.env() == [
+             {"CODEMYSPEC_PLUGIN", "/some/plugin"},
+             {"CODEMYSPEC_PLUGINS", "/some/plugin"},
+             {"CODEMYSPEC_PLUGIN_PLUGIN", "/some/plugin"}
+           ]
+
     Application.delete_env(:workflow, :plugin)
     assert Workflow.Plugin.env() == []
   end

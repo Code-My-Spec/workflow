@@ -740,10 +740,10 @@ defmodule Workflow.Checkout do
     out
   end
 
-  @doc "The output of `git diff <a> <b> --stat -- <path>` for the checkout."
-  @spec diff_stat(String.t(), String.t(), String.t(), String.t()) :: String.t()
-  def diff_stat(root, a, b, path) do
-    {:ok, out} = git(root, ["diff", a, b, "--stat", "--", path])
+  @doc "The output of `git diff <a> <b> --stat -- <paths>` for the checkout."
+  @spec diff_stat(String.t(), String.t(), String.t(), String.t() | [String.t()]) :: String.t()
+  def diff_stat(root, a, b, paths) do
+    {:ok, out} = git(root, ["diff", a, b, "--stat", "--"] ++ List.wrap(paths))
     out
   end
 

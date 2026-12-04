@@ -17,24 +17,20 @@ defmodule Workflow.Workflows do
   @doc "The names of the steps the loop has an implementation for."
   def known, do: @known
 
-  @doc "The plugin's workflows folder, when the plugin in use has one."
-  def plugin_dir(plugin \\ Workflow.Plugin.dir()) do
-    with "" <> plugin <- plugin,
-         folder = Path.join(plugin, "workflows"),
-         true <- File.dir?(folder) do
-      folder
-    else
-      _none -> nil
-    end
+  @doc "The workflows folders of `plugins` (default: the plugins in use), in order, for each that has one."
+  def plugin_dirs(plugins \\ Workflow.Plugin.dirs()) do
+    for plugin <- List.wrap(plugins),
+        folder = Path.join(plugin, "workflows"),
+        File.dir?(folder),
+        do: folder
   end
 
   @doc """
   The names of the workflows there are files for: the loop's own and the
-  plugin's, which adds new ones or replaces the loop's by name.
+  plugins', which add new ones or replace the loop's by name.
   """
   def names do
-    [dir(), plugin_dir()]
-    |> Enum.reject(&is_nil/1)
+    [dir() | plugin_dirs()]
     |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*.json")))
     |> Enum.map(&Path.basename(&1, ".json"))
     |> Enum.uniq()
@@ -42,21 +38,26 @@ defmodule Workflow.Workflows do
   end
 
   @doc """
-  The workflow named `name`, read from its file: the plugin's, when its
+  The workflow named `name`, read from its file: the last plugin's whose
   workflows folder has one by that name, else the loop's own.
   """
   def load(name), do: load_file(file(name))
 
   defp file(name) do
-    own = Path.join(dir(), name <> ".json")
+    plugin_dirs()
+    |> Enum.reverse()
+    |> Enum.map(&Path.join(&1, name <> ".json"))
+    |> Enum.find(Path.join(dir(), name <> ".json"), &File.regular?/1)
+  end
 
-    with "" <> folder <- plugin_dir(),
-         plugged = Path.join(folder, name <> ".json"),
-         true <- File.regular?(plugged) do
-      plugged
-    else
-      _none -> own
-    end
+  @doc "Every workflow file in each of `dirs`, as `load_dir/1` reads one, or the first refused."
+  def load_dirs(dirs) do
+    Enum.reduce_while(dirs, {:ok, %{}}, fn dir, {:ok, acc} ->
+      case load_dir(dir) do
+        {:ok, found} -> {:cont, {:ok, Map.merge(acc, found)}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   @doc """

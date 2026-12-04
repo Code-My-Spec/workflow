@@ -334,8 +334,16 @@ defmodule Workflow.Server do
   defp no_reports(socket, _reason), do: socket
 
   @impl Slipstream
-  def handle_join(topic, _reply, socket) do
+  def handle_join(topic, reply, socket) do
     Logger.info("[Workflow.Server] joined #{topic} on #{host(socket)}")
+
+    # The project's plugins, by name, where `"server"`'s join reply carries them
+    # (`Workflow.Plugin.tell/1`). A server that sends none leaves the config file's.
+    with %{"plugins" => [_ | _] = names} <- reply,
+         true <- line() == self(),
+         {:error, why} <- Workflow.Plugin.tell(names) do
+      Logger.error("[Workflow.Server] #{topic}: #{why}; the config file's plugins stay in use")
+    end
 
     # Each join, first or again, sends once each report kept while the line was
     # down, then reports every work in flight as it is now, so a work's newest

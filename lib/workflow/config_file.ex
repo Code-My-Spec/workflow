@@ -20,7 +20,9 @@ defmodule Workflow.ConfigFile do
     * `"push"`: `{"remote": ..., "branch": ...}`, where the main copy is pushed
       after a work lands. Each defaults to `"origin"` and `"dev"`. A main copy
       without that remote pushes nothing.
-    * `"plugin"`: a Claude Code plugin folder (see `Workflow.Plugin`), absolute
+    * `"plugins"`: Claude Code plugin folders in order (see `Workflow.Plugin`),
+      each absolute, relative to the repo, or a packaged plugin's name;
+    * `"plugin"`: one such folder, as a list of one, absolute
       or read against the manager's `"repo"`. Each agent is given its
       `skills/<role>`. One that names no folder, or a folder with no
       `.claude-plugin/plugin.json`, stops the boot. With none, a release uses
@@ -110,7 +112,7 @@ defmodule Workflow.ConfigFile do
 
     root = if is_binary(repo), do: repo, else: File.cwd!()
 
-    with {:ok, plugin} <- named(plugin(settings["plugin"], root), file),
+    with {:ok, plugin} <- named(plugins(settings, root), file),
          :ok <- named(Workflow.Skills.check_settings(settings, root), file),
          {:ok, brief} <- instructions(settings["instructions"], file, given?.(:instructions)) do
       named =
@@ -129,16 +131,32 @@ defmodule Workflow.ConfigFile do
   defp named({:error, why}, file), do: {:error, "config file #{file}: #{why}"}
   defp named(ok, _file), do: ok
 
-  # The plugin, kept as an absolute folder; one that is not a plugin stops the boot.
-  # With none named, the running release's packaged one, when it has one.
-  defp plugin(nil, root) do
-    case packaged("plugin") do
-      nil -> {:ok, nil}
-      dir -> plugin(dir, root)
+  # The plugins, kept as absolute folders, in order: `"plugins"`, else the one
+  # `"plugin"`; one that is not a plugin stops the boot. With none named, the
+  # running release's packaged ones: those its `plugins/default` lists, one name
+  # a line, else its one `plugin` folder (an older package), when it has either.
+  defp plugins(%{"plugins" => named}, root), do: Workflow.Plugin.check_all(named, root)
+
+  defp plugins(%{"plugin" => named}, root) when named != nil,
+    do: Workflow.Plugin.check(named, root)
+
+  defp plugins(_settings, root) do
+    default = with "" <> dir <- Workflow.Plugin.packaged_dir(), do: Path.join(dir, "default")
+
+    cond do
+      is_binary(default) and File.regular?(default) ->
+        default
+        |> File.read!()
+        |> String.split(~r/\s+/, trim: true)
+        |> Workflow.Plugin.check_all(root)
+
+      dir = packaged("plugin") ->
+        Workflow.Plugin.check(dir, root)
+
+      true ->
+        {:ok, nil}
     end
   end
-
-  defp plugin(named, root), do: Workflow.Plugin.check(named, root)
 
   # The brief a connecting chat is given: the named file's text, without any front matter.
   # With none named, the running release's packaged instructions.md, when it has one.

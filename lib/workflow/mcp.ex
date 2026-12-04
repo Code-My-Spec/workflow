@@ -33,26 +33,29 @@ defmodule Workflow.Mcp do
   """
   @spec tools(atom() | String.t()) :: [Alloy.Tool.Inline.t()]
   def tools(role) do
-    with "" <> path <- Workflow.Plugin.mcp(),
-         {:ok, text} <- File.read(path),
-         text = String.replace(text, "${CLAUDE_PLUGIN_ROOT}", Workflow.Plugin.dir()),
-         {:ok, %{"mcpServers" => %{} = servers}} <- Jason.decode(text) do
-      servers
-      |> Enum.filter(fn {_name, server} -> role?(server, role) end)
-      |> Enum.flat_map(fn {name, server} ->
-        if server?() or not String.contains?(Jason.encode!(server), @server_placeholders) do
-          tools(name, server)
-        else
-          Logger.warning(
-            "[Workflow] the MCP server #{name} names the loop's server, but none is configured; left out"
-          )
+    # A later plugin's server of the same name replaces an earlier one's.
+    Workflow.Plugin.mcp()
+    |> Enum.reduce(%{}, fn {path, dir}, servers ->
+      with {:ok, text} <- File.read(path),
+           text = String.replace(text, "${CLAUDE_PLUGIN_ROOT}", dir),
+           {:ok, %{"mcpServers" => %{} = named}} <- Jason.decode(text) do
+        Map.merge(servers, named)
+      else
+        _none -> servers
+      end
+    end)
+    |> Enum.filter(fn {_name, server} -> role?(server, role) end)
+    |> Enum.flat_map(fn {name, server} ->
+      if server?() or not String.contains?(Jason.encode!(server), @server_placeholders) do
+        tools(name, server)
+      else
+        Logger.warning(
+          "[Workflow] the MCP server #{name} names the loop's server, but none is configured; left out"
+        )
 
-          []
-        end
-      end)
-    else
-      _none -> []
-    end
+        []
+      end
+    end)
   end
 
   # An entry with no roles is every agent's.

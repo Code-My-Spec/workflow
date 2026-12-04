@@ -41,8 +41,8 @@ defmodule Workflow.Projects do
   @spec read(String.t(), String.t()) :: {:ok, Workflow.Project.t()} | {:error, String.t()}
   def read(name, home) do
     with {:ok, settings} <- Workflow.ConfigFile.read(Path.join(home, "config.json")),
-         plugged = Workflow.Workflows.plugin_dir(settings[:plugin]),
-         {:ok, _plugged} <- Workflow.Workflows.load_dir(plugged),
+         plugged = Workflow.Workflows.plugin_dirs(settings[:plugin]),
+         {:ok, _plugged} <- Workflow.Workflows.load_dirs(plugged),
          do: {:ok, Workflow.Project.new(name, home, settings)}
   end
 
