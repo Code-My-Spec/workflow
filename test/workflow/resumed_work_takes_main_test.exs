@@ -72,24 +72,25 @@ defmodule Workflow.ResumedWorkTakesMainTest do
     assert git(work, ~w(rev-parse HEAD)) == git(main, ~w(rev-parse HEAD))
   end
 
-  test "resumed-work-takes-main: criterion 2 - a resumed work whose branch conflicts with main stops saying so and runs no step",
+  test "resumed-work-takes-main: criterion 2 - a resumed work whose branch conflicts with main goes to its own agent, told to merge main in",
        %{main: main, work: work} do
     commit(work, "justfile", "run dir:\n    echo ours\n", "the work's")
     commit(main, "justfile", "run dir:\n    echo theirs\n", "main's")
 
     capture_log(fn ->
-      assert {%{name: "merge-main", stop: true, note: note}, "stopped: " <> _} =
-               Workflow.Run.start(hand_in(main))
+      assert {%{name: "fix", note: note} = step, nil} = Workflow.Run.start(hand_in(main))
 
+      refute step[:stop]
       assert note =~ "merge of `main`"
       assert note =~ "conflicted"
       assert note =~ "justfile"
+      assert note =~ "Merge `main` into your branch"
     end)
 
-    assert %{"step" => "merge-main", "reason" => reason} = Workflow.Run.stopped(hand_in(main))
-    assert reason =~ "conflicted"
-    refute_received {:just, _args}
+    assert Workflow.Run.stopped(hand_in(main)) == nil
+    # The merge was aborted: the copy is clean, on the work's own commit.
     assert git(work, ~w(status --porcelain)) == ""
+    assert File.read!(Path.join(work, "justfile")) =~ "echo ours"
   end
 
   test "resumed-work-takes-main: criterion 3 - a tree dirty only with untracked leftovers ignored in main has the git status text in its stop note",

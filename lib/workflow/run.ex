@@ -96,6 +96,20 @@ defmodule Workflow.Run do
     Checkout.remove(repo, kind, id, work["project"])
   end
 
+  # The name of the kind's merge step that sends a refused merge back to an agent.
+  defp merge_step(kind) do
+    with template when not is_nil(template) <- template(kind),
+         %{name: name} <-
+           Enum.find(
+             Workflow.Template.steps(template),
+             &(&1[:kind] == "merge" and is_map_key(&1[:on] || %{}, "refused"))
+           ) do
+      name
+    else
+      _none -> nil
+    end
+  end
+
   # Read from the main copy where there is one: an owned checkout is gone once stopped.
   defp cancelled?(%{"id" => id} = work),
     do: Checkout.cancelled?(work["repo"] || work["root"], id)
@@ -114,11 +128,23 @@ defmodule Workflow.Run do
         Checkout.stop(repo, id, "copy-setup", "stopped: #{reason}")
         %{name: "copy-setup", actor: :system, note: reason, stop: true}
 
-      # A kept branch handed in again that does not merge main runs no step.
+      # A kept branch handed in again that does not merge main goes on in its
+      # copy: its merge step is recorded refused, so its own agent is sent to
+      # merge main in. A workflow with no such route stops, as before.
       {:conflict, reason} ->
-        Logger.warning("[Workflow #{id}] merge-main stopped: #{reason}")
-        Checkout.stop(repo, id, "merge-main", "stopped: #{reason}")
-        %{name: "merge-main", actor: :system, note: reason, stop: true}
+        root = Checkout.root(repo, id)
+
+        case merge_step(kind) do
+          nil ->
+            Logger.warning("[Workflow #{id}] merge-main stopped: #{reason}")
+            Checkout.stop(repo, id, "merge-main", "stopped: #{reason}")
+            %{name: "merge-main", actor: :system, note: reason, stop: true}
+
+          step ->
+            Logger.warning("[Workflow #{id}] merge-main conflicted: #{reason}")
+            Checkout.record(root, id, step, %{"status" => "refused", "note" => reason})
+            work |> Map.put("root", root) |> Map.put("own", true)
+        end
 
       root ->
         work |> Map.put("root", root) |> Map.put("own", true)

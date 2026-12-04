@@ -69,23 +69,8 @@ defmodule Workflow.MainCopyFollowsRemoteTest do
     assert git(remote, ["merge-base", "--is-ancestor", ours, "dev"]) == ""
   end
 
-  test "main-copy-follows-remote: criterion 3 - the remote's new commit conflicts: the work stops, the manager is told git's output, nothing is pushed",
+  test "main-copy-follows-remote: criterion 3 - the remote's new commit conflicts with the work: it goes back to its agent to merge, nothing is pushed",
        %{tmp_dir: dir} do
-    keys = [:manager, :works_dir, :recipients]
-    was = for key <- keys, do: {key, Application.get_env(:workflow, key)}
-
-    on_exit(fn ->
-      for {key, value} <- was do
-        if value,
-          do: Application.put_env(:workflow, key, value),
-          else: Application.delete_env(:workflow, key)
-      end
-    end)
-
-    Application.put_env(:workflow, :works_dir, Path.join(dir, "works"))
-    Application.put_env(:workflow, :manager, %{"repo" => "/nowhere/repo"})
-    Application.delete_env(:workflow, :recipients)
-
     %{remote: remote, main: main, other: other, work: work} = setup_repos(dir)
 
     theirs = commit(other, "f.txt", "theirs\n", "another writer")
@@ -94,14 +79,17 @@ defmodule Workflow.MainCopyFollowsRemoteTest do
 
     result = Checkout.promote(work, %{main_copy: main})
 
-    assert %{"status" => "conflicted", "note" => note} = result
+    assert %{"status" => "refused", "note" => note} = result
     assert note =~ "CONFLICT"
+    assert note =~ "Merge the main copy's branch into yours"
     assert git(remote, ["rev-parse", "dev"]) == theirs
     assert git(main, ["status", "--porcelain"]) == ""
+    # The main copy has the remote's commit, so the work's branch can merge it.
+    assert git(main, ["rev-parse", "HEAD"]) == theirs
 
     snapshot = %{head: "h", main: "main", results: %{"h" => %{"promote" => result}}}
 
-    assert {:to, "fix", %{stop: true}} =
+    assert {:to, "fix", needs} =
              Workflow.Steps.status(
                %{
                  kind: "merge",
@@ -111,12 +99,8 @@ defmodule Workflow.MainCopyFollowsRemoteTest do
                snapshot
              )
 
-    # Told in the background: waited on, not on a clock.
-    Workflow.Settled.idle()
-    told = Workflow.Messages.unread("manager")
-
-    assert [%{"text" => text}] = told
-    assert text =~ "CONFLICT"
+    refute needs[:stop]
+    assert needs.note == note
   end
 
   test "main-copy-follows-remote: criterion 3 - a main copy whose own commits conflict with the remote's stops, nothing pushed",

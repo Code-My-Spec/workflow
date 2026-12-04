@@ -22,22 +22,32 @@ defmodule Workflow do
   def current(template, snapshot) do
     steps = Workflow.Template.steps(template)
 
-    Enum.find_value(steps, fn step ->
-      case Workflow.Template.status(template, step, snapshot) do
-        :done ->
-          nil
+    # A merge already refused at this commit sends the work back at once: no
+    # earlier step can change that, only a new commit.
+    unmerged =
+      Enum.find_value(steps, fn step ->
+        with %{kind: "merge"} <- step,
+             {:to, name, needs} <- Workflow.Template.status(template, step, snapshot),
+             do: sent(steps, name, needs),
+             else: (_other -> nil)
+      end)
 
-        {:to, name, needs} ->
-          case Enum.find(steps, &(&1.name == name)) do
-            nil -> raise ArgumentError, "unknown step #{inspect(name)}"
-            # Marked, so a run counts its send-backs (see `Workflow.Run`).
-            target -> step(target, Map.put(needs, :back, true))
-          end
+    unmerged ||
+      Enum.find_value(steps, fn step ->
+        case Workflow.Template.status(template, step, snapshot) do
+          :done -> nil
+          {:to, name, needs} -> sent(steps, name, needs)
+          needs -> step(step, needs)
+        end
+      end)
+  end
 
-        needs ->
-          step(step, needs)
-      end
-    end)
+  defp sent(steps, name, needs) do
+    case Enum.find(steps, &(&1.name == name)) do
+      nil -> raise ArgumentError, "unknown step #{inspect(name)}"
+      # Marked, so a run counts its send-backs (see `Workflow.Run`).
+      target -> step(target, Map.put(needs, :back, true))
+    end
   end
 
   # `agent` is the template's own word on who does the step: carried, never read.

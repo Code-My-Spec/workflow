@@ -25,7 +25,8 @@ defmodule Workflow.Checkout do
   again, so a later hand-in sets one up afresh rather than reuse a half-made one.
 
   One reused, not cut at `at`, merges the main copy's branch first; where that
-  merge fails it is aborted, and `{:conflict, reason}` names the conflicting files.
+  merge fails it is aborted, and `{:conflict, reason}` names the conflicting files:
+  the copy is still there, for the work's own agent to merge in.
   """
   @spec own(String.t(), String.t(), String.t(), String.t() | nil, String.t() | nil) ::
           String.t() | {:error, String.t()} | {:conflict, String.t()}
@@ -83,7 +84,7 @@ defmodule Workflow.Checkout do
 
       {:conflict,
        "the merge of `#{main}` into the work's branch conflicted (#{named}). " <>
-         "Merge it, resolve, and commit, then hand the work in again."}
+         "Merge `#{main}` into your branch, resolve it keeping what both sides mean, and commit."}
     else
       _merged_or_no_main -> root
     end
@@ -1000,7 +1001,16 @@ defmodule Workflow.Checkout do
 
         # The remote's new commits, just taken, are what the work conflicts with.
         if git(main_copy, ~w(rev-parse HEAD)) != {:ok, before} do
-          conflicted("The work does not merge over #{remote} #{branch}'s new commits: #{why}")
+          # The work's own coder can settle this in its branch: sent back, not stopped.
+          # Seen live: an approved journey stopped here, and every hand-in after it
+          # stopped at the merge of main, so no agent could ever resolve it.
+          %{
+            "status" => "refused",
+            "note" =>
+              "It does not merge over #{remote} #{branch}'s new commits, which the main " <>
+                "copy now has (#{String.slice(why, 0, 400)}). Merge the main copy's branch " <>
+                "into yours, resolve it keeping what both sides mean, and commit."
+          }
         else
           %{
             "status" => "refused",
