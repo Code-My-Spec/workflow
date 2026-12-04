@@ -7,6 +7,11 @@ defmodule Workflow.Agents do
   An agent lasts as long as its work: each kind of agent on a work carries on
   its own conversation from step to step, so a coder sent back by a review
   resumes where it was. When the work is done they are forgotten.
+
+  An agent whose template says `persistent` (the product manager) is instead one
+  conversation for the project, carried from work to work and kept in a file,
+  so it knows what it learned and decided before. It is resumed, never briefed
+  again: what a compaction dropped it reads back from its own notes.
   """
 
   require Logger
@@ -81,16 +86,21 @@ defmodule Workflow.Agents do
     end
   end
 
-  defp run(%{agent: agent} = step, %{"id" => id, "root" => root} = work, skills) do
+  # An agent whose template says `persistent` is one conversation for the whole
+  # project, carried from work to work: its turns go one at a time, whichever
+  # works they are for.
+  defp run(%{agent: %{persistent: true}} = step, work, skills),
+    do: :global.trans({{__MODULE__, lasting(step)}, self()}, fn -> turn(step, work, skills) end)
+
+  defp run(step, work, skills), do: turn(step, work, skills)
+
+  defp turn(%{agent: agent} = step, %{"id" => id, "root" => root} = work, skills) do
     {:ok, provider} = provider(step, work)
     {:ok, decided} = Agent.start_link(fn -> %{} end)
 
-    # shortcut: the conversations are this process's, so a restart starts every
-    # agent cold; keep them with the work's results when that costs something.
-    {said, session} =
-      Agent.get(Workflow.Project.via(__MODULE__), &Map.get(&1, {id, step.actor}, {[], nil}))
+    {said, session, first?} = remembered(step, id)
 
-    provider = resume(provider, session)
+    provider = provider |> settled(step, work) |> resume(session)
     snapshot = Checkout.snapshot(root, id)
 
     # `Alloy.run/2`, or what a test puts in its place.
@@ -99,7 +109,8 @@ defmodule Workflow.Agents do
     # The turn, kept in the main copy's git directory as it happens.
     conversation = Workflow.Conversation.path(root, id)
     who = %{work: id, step: step.name, role: step.actor}
-    prompt = message(step, work, said, snapshot)
+    # The work's own text goes on its first turn, wherever the conversation is.
+    prompt = where(step, work) <> message(step, work, if(first?, do: [], else: said), snapshot)
     tools = tools(agent) ++ decide(agent, decided) ++ ask(agent, work)
 
     # A Claude Code agent also has the plugin's MCP servers, as Alloy runs its tools.
@@ -152,11 +163,7 @@ defmodule Workflow.Agents do
       end
 
     with {_status, %{messages: messages} = ran} <- result,
-         do:
-           Agent.update(
-             Workflow.Project.via(__MODULE__),
-             &Map.put(&1, {id, step.actor}, {messages, session(ran)})
-           )
+         do: remember(step, id, messages, session(ran))
 
     Logger.info("[Workflow #{id}] #{step.name} ended: #{outcome(result)} #{inspect(review)}")
 
@@ -165,6 +172,73 @@ defmodule Workflow.Agents do
       _ok -> {review, nil}
     end
   end
+
+  # What the agent has said so far, the session it ended in, and whether this
+  # is its first turn on the work.
+  #
+  # shortcut: a work's own conversations are this process's, so a restart starts
+  # its agents cold; keep them with the work's results when that costs something.
+  defp remembered(%{agent: %{persistent: true}} = step, id) do
+    {said, session, works} =
+      case File.read(lasting(step)) do
+        {:ok, kept} -> :erlang.binary_to_term(kept)
+        {:error, _none} -> {[], nil, []}
+      end
+
+    {said, session, id not in works}
+  end
+
+  defp remembered(step, id) do
+    {said, session} =
+      Agent.get(Workflow.Project.via(__MODULE__), &Map.get(&1, {id, step.actor}, {[], nil}))
+
+    {said, session, said == []}
+  end
+
+  # A persistent agent's conversation is kept in a file beside the manager's, so
+  # it outlives its works and the loop's restarts.
+  defp remember(%{agent: %{persistent: true}} = step, id, messages, session) do
+    works =
+      case File.read(lasting(step)) do
+        {:ok, kept} -> kept |> :erlang.binary_to_term() |> elem(2)
+        {:error, _none} -> []
+      end
+
+    File.mkdir_p!(Path.dirname(lasting(step)))
+
+    File.write!(
+      lasting(step),
+      :erlang.term_to_binary({messages, session, Enum.uniq([id | works])})
+    )
+  end
+
+  defp remember(step, id, messages, session),
+    do:
+      Agent.update(
+        Workflow.Project.via(__MODULE__),
+        &Map.put(&1, {id, step.actor}, {messages, session})
+      )
+
+  defp lasting(step),
+    do: Path.join(Path.dirname(Workflow.Run.works_dir()), "#{step.actor}.bin")
+
+  # One conversation wants one directory for `claude`, whichever checkout the
+  # work is in: the main copy. Its tools still run in the work's checkout.
+  defp settled({AlloyClaudeCode, config}, %{agent: %{persistent: true}}, %{"repo" => "" <> repo}),
+    do: {AlloyClaudeCode, %{config | workdir: repo}}
+
+  defp settled(provider, _step, _work), do: provider
+
+  # A persistent agent is told which work each message is about, and where its
+  # tools now run: nothing else says the checkout changed under it.
+  defp where(%{agent: %{persistent: true}}, %{"id" => id, "root" => root} = work) do
+    kind = if is_binary(work["kind"]), do: " (#{work["kind"]})", else: ""
+
+    "This message is about the work #{id}#{kind}. Your tools now run in its checkout, " <>
+      "#{root}, on its own branch: what another work wrote is here only once it landed.\n\n"
+  end
+
+  defp where(_step, _work), do: ""
 
   @doc "The tool modules an agent's template names."
   @spec tools(map()) :: [module()]

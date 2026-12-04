@@ -83,6 +83,68 @@ defmodule Workflow.AgentsTest do
     assert_receive {:provider, {AlloyClaudeCode, %{provider_state: ^session}}}, 1_000
   end
 
+  test "a persistent agent is one conversation across works, kept on disk, told which work each message is about",
+       %{tmp_dir: dir} do
+    test = self()
+    {_, 0} = System.cmd("git", ["init", "-q"], cd: dir)
+    file = Path.join(Path.dirname(Workflow.Run.works_dir()), "product.bin")
+    File.rm(file)
+    session = %{session_id: "s1", sent_upto: 1, prefix_hash: 7}
+
+    Application.put_env(:workflow, :alloy_run, fn message, opts ->
+      send(test, {:turn, message, opts})
+      kept = opts[:messages] ++ [%{role: :user, content: message}]
+      {:ok, %{status: :completed, turns: 1, messages: kept, metadata: %{provider_state: session}}}
+    end)
+
+    on_exit(fn ->
+      Application.delete_env(:workflow, :alloy_run)
+      File.rm(file)
+    end)
+
+    step = %{
+      name: "interview",
+      actor: :product,
+      note: "Start on it.",
+      agent: %{tools: [:read], brief: "You are the product manager.", persistent: true}
+    }
+
+    work = fn id, text ->
+      %{
+        "id" => id,
+        "kind" => "interview",
+        "root" => dir,
+        "repo" => "/main/copy",
+        "text" => text,
+        "agent" => %{"provider" => "claude-code"}
+      }
+    end
+
+    Agents.run(step, work.("one", "A tool library."))
+    assert_receive {:turn, first, opts}, 1_000
+    assert first =~ "about the work one (interview)"
+    assert first =~ "A tool library."
+    assert opts[:messages] == []
+    assert {AlloyClaudeCode, %{workdir: "/main/copy"}} = opts[:provider]
+    assert opts[:working_directory] == dir
+
+    # Another work, and nothing in memory: the conversation comes back from its file.
+    Agents.forget("one")
+    Agents.run(step, work.("two", "Late fees."))
+    assert_receive {:turn, second, opts}, 1_000
+    assert second =~ "about the work two (interview)"
+    assert second =~ "Late fees."
+    assert [%{content: ^first}] = opts[:messages]
+    assert {AlloyClaudeCode, %{provider_state: ^session}} = opts[:provider]
+
+    # Back on the first work: its text is not said again.
+    Agents.run(step, work.("one", "A tool library."))
+    assert_receive {:turn, third, opts}, 1_000
+    assert third =~ "about the work one"
+    refute third =~ "A tool library."
+    assert length(opts[:messages]) == 2
+  end
+
   test "browser-for-pages: criterion 2 agents of two works see two different AGENT_BROWSER_SESSION values",
        %{tmp_dir: dir} do
     test = self()
