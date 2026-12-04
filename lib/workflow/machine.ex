@@ -33,11 +33,26 @@ defmodule Workflow.Machine do
   def in_flight(cap) do
     works = Workflow.Run.works_dir()
     projects = [%{"works_dir" => works, "cap" => cap} | others(works, cap)]
+    projects = Enum.map(projects, &Map.put(&1, "cap", named(&1)))
 
     # Each project's works holding a slot: a parked one holds none (`Workflow.Run.running/1`).
     flying = projects |> Enum.map(&Workflow.Run.running(&1["works_dir"])) |> Enum.sum()
 
     {flying, projects |> Enum.map(& &1["cap"]) |> Enum.min()}
+  end
+
+  # The cap a project's `config.json` names now, beside its works directory:
+  # a changed cap takes effect with no restart. Seen live: a work waiting for a
+  # slot kept the machine's cap as it was then and wrote it back as its
+  # project's own, so the machine stayed at 3 after every project named 5.
+  defp named(%{"works_dir" => works, "cap" => cap}) do
+    with {:ok, body} <- File.read(Path.join(Path.dirname(works), "config.json")),
+         {:ok, %{"manager" => %{"cap" => named}}} when is_integer(named) and named > 0 <-
+           Jason.decode(body) do
+      named
+    else
+      _unnamed -> cap
+    end
   end
 
   @doc "The works directories of the machine's other projects (whose queues it shares)."
