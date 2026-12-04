@@ -1,0 +1,49 @@
+# The CI recipes (static, certify, ci, retry, journey-coverage) come from
+# client_utils' priv/ci.just; a recipe here of the same name replaces the
+# shared one. They exist once `mix deps.get` has run, so no recipe here
+# interpolates the shared variables (`evidence`, `migration_versions`): `static`
+# finds the scripts when it runs, and the file parses before deps.get, for
+# `just copy-setup` to fetch them.
+set allow-duplicate-recipes
+import? 'deps/client_utils/priv/ci.just'
+
+# List available recipes
+default:
+    @just --list
+
+# Run the app
+server:
+    iex -S mix phx.server
+
+# The loop runs this once in a work copy it has just cut, before any step: the
+# deps, then the copy's test database, created and migrated the Ash way
+# (`ash.setup` also runs tenant migrations and each extension's own setup).
+copy-setup:
+    mix deps.get
+    MIX_ENV=test mix ash.setup
+
+# The loop runs this in a work copy before removing it. Nothing to take down:
+# every copy shares one test database (config/test.exs), so do not drop it.
+copy-teardown:
+    @true
+
+# The shared static checks, and one more for Ash: `mix ash.codegen --check`
+# fails when a resource changed and its migration or snapshot was not
+# generated. `certify` and `ci` (ci.just) both run this recipe.
+#
+# Migration versions, format, compile, ash codegen and credo, each as SARIF evidence.
+static *_loop_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export EVIDENCE_CORRELATION="${EVIDENCE_CORRELATION:-$(uuidgen | tr 'A-Z' 'a-z')}"
+    utils={{quote(env("MIX_DEPS_PATH", justfile_directory() / "deps") / "client_utils/priv")}}
+    evidence=(elixir "$utils/evidence.exs")
+    "${evidence[@]}" run migration-versions -- sh "$utils/migration_versions.sh"
+    MIX_ENV=test "${evidence[@]}" run format -- mix format --check-formatted
+    MIX_ENV=test "${evidence[@]}" run compiler -- mix compile --warnings-as-errors
+    MIX_ENV=test "${evidence[@]}" run ash-codegen -- mix ash.codegen --check
+    MIX_ENV=test "${evidence[@]}" stamp credo .code_my_spec/evidence/credo.out -- mix credo --strict --format sarif
+
+# The journeys on the LiveView driver: fast, no browser, no listener.
+journeys *args:
+    MIX_ENV=test mix test --seed 0 --include journey test/journeys {{args}}
