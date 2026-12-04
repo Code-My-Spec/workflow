@@ -1,0 +1,15 @@
+#!/usr/bin/env elixir
+# Deploys <environment> at <commit>. The deploy is the server's own step
+# (pull the ghcr image, migrate, health, swap, record); this only calls it.
+#
+#   apply <environment> [<commit> | commit=<sha>]
+#
+# No commit given: this checkout's HEAD.
+#
+# Calls POST /api/devops/deploy/apply, which starts a job on the server at
+# once; this polls GET /api/devops/deploy/jobs/<id> until it is done or
+# failed. One JSON event per line; exit 0 pass, 1 fail, 2 usage. A pass's
+# last event carries facts.commit, the deployed commit.
+
+Code.require_file("../../../lib/deploy.exs", __DIR__)
+Devops.Deploy.run(:apply, System.argv())
