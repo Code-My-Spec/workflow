@@ -2,7 +2,8 @@ defmodule Workflow.PackageCarriesThePluginTest do
   use ExUnit.Case, async: false
 
   @tarball "codemyspec-darwin-arm64.tar.gz"
-  @plugin "plugins/phoenix"
+  @plugins ~w(core hosting elixir phoenix-web phoenix-contexts ash)
+  @plugin "plugins/core"
   @instructions "plugins/claude/directory/skills/interview/SKILL.md"
 
   # Each test has its own works directory and release root, never the real ~/.workflow.
@@ -88,7 +89,7 @@ defmodule Workflow.PackageCarriesThePluginTest do
   test "package-carries-the-plugin: criterion 2 just package with no path, a missing path, or a missing source fails naming it and builds no tarball",
        %{root: root} do
     only_plugin = Path.join(root, "only-plugin")
-    plugin(Path.join(only_plugin, @plugin))
+    for name <- @plugins, do: plugin(Path.join([only_plugin, "plugins", name]))
 
     only_instructions = Path.join(root, "only-instructions")
     File.mkdir_p!(Path.dirname(Path.join(only_instructions, @instructions)))
@@ -132,7 +133,12 @@ defmodule Workflow.PackageCarriesThePluginTest do
       |> String.split("package ", parts: 2)
       |> List.last()
 
-    copy_plugin = :binary.match(package, "/#{@plugin}\" _build/prod/rel/workflow/plugin")
+    copy_plugin =
+      :binary.match(package, "/plugins/$p\" _build/prod/rel/workflow/plugins/$p")
+
+    assert package =~ "> _build/prod/rel/workflow/plugins/default"
+    [_, carried] = Regex.run(~r/^plugins := "([^"]+)"$/m, File.read!("justfile"))
+    assert String.split(carried) == @plugins
 
     copy_brief =
       :binary.match(package, "/#{@instructions}\" _build/prod/rel/workflow/instructions.md")
@@ -146,7 +152,7 @@ defmodule Workflow.PackageCarriesThePluginTest do
   test "package-carries-the-plugin: just package scans what it would ship and stops on a personal path, an email or a key, naming file and line, building no tarball",
        %{root: root} do
     app = Path.join(root, "app")
-    plugin(Path.join(app, @plugin))
+    for name <- @plugins, do: plugin(Path.join([app, "plugins", name]))
     skill = Path.join([app, @plugin, "skills", "coder", "SKILL.md"])
     File.mkdir_p!(Path.dirname(skill))
 

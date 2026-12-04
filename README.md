@@ -15,6 +15,12 @@ enough and they follow the installed version across upgrades; `brew upgrade`
 needs no new init. It also takes `--plugin DIR` (a plugin of your own, written
 into config.json, which wins over the packaged one) and `--server URL --project ID`.
 
+A project runs with an ordered list of plugins. The package carries
+`core`, `hosting`, `elixir`, `phoenix-web`, `phoenix-contexts` and `ash`, and
+runs a project with its `plugins/default` list (a Phoenix project's) unless
+config.json names `"plugins"` (folders, or packaged plugins by name) or the
+project's server names them when the loop joins, which wins.
+
 A config.json written by 3.0.1's init names that version's Cellar folder for
 `"plugin"` and `"instructions"`. Once an upgrade removes it, the service stops
 at start naming the missing path: delete those two keys from config.json and

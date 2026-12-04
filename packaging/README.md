@@ -13,7 +13,7 @@ giving the version and the CodeMySpec app's repository:
 
 It refuses unless the version is N.N.N and HEAD is tagged `v<version>` (it
 never tags). It runs `just package <app>`, which copies the app's
-`plugins/phoenix` and interview skill into the release and builds
+plugins (`plugins/core`, `hosting`, `elixir`, `phoenix-web`, `phoenix-contexts`, `ash`) and interview skill into the release and builds
 `_build/codemyspec-darwin-arm64.tar.gz` (the tarball is public: it stops on
 personal paths, emails and keys). It uploads the tarball as GitHub release
 `v<version>`, fills `packaging/codemyspec.rb`'s `url` and `sha256`
