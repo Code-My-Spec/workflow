@@ -1,0 +1,53 @@
+#!/usr/bin/env elixir
+# Shows what is hosted for <environment>, a hosted environment of this
+# project: its placement's hostname, custom hostname, serving commit, when it
+# was provisioned and its last error. Read-only.
+#
+#   status <environment>
+#
+# Calls GET /api/devops/host/<environment>, which answers only for the
+# caller's own project. One JSON event per line: start, then pass or fail;
+# exit 0 pass, 1 fail, 2 usage. The token is the one lib/server_call.exs
+# reads (CMS_TOKEN or CMS_DEPLOY_KEY) and is never printed.
+
+Code.require_file("../../lib/server_call.exs", __DIR__)
+
+alias Devops.ServerCall
+
+tool = "host/status"
+usage = "usage: status <environment>"
+
+fields = ["hostname", "custom_hostname", "deployed_commit", "provisioned_at", "last_error"]
+
+request =
+  case ServerCall.args(System.argv()) do
+    {:ok, environment, %{"words" => []} = settings} when map_size(settings) == 1 ->
+      {:ok, environment}
+
+    _ ->
+      :usage
+  end
+
+case request do
+  {:ok, environment} ->
+    ServerCall.emit("start", %{"tool" => tool, "environment" => environment})
+
+    case ServerCall.get("/api/devops/host/" <> URI.encode(environment, &URI.char_unreserved?/1)) do
+      {:ok, data} ->
+        facts = Map.put(Map.new(fields, &{&1, data[&1]}), "environment", environment)
+
+        ServerCall.finish(:pass, %{
+          "tool" => tool,
+          "environment" => environment,
+          "message" =>
+            "#{environment}: #{data["hostname"]}, serving #{data["deployed_commit"] || "nothing"}",
+          "facts" => facts
+        })
+
+      {:error, text} ->
+        ServerCall.finish(:fail, %{"tool" => tool, "environment" => environment, "message" => text})
+    end
+
+  :usage ->
+    ServerCall.finish(:usage, %{"tool" => tool, "message" => usage})
+end
