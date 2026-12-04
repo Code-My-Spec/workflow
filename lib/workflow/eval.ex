@@ -360,7 +360,15 @@ defmodule Workflow.Eval do
           required: ["answers"]
         },
         execute: fn %{"answers" => answers}, _context ->
-          given = Map.new(answers, &{&1["title"], &1})
+          # Seen: a model sends the list as a JSON string.
+          answers =
+            with "" <> json <- answers, {:ok, [_ | _] = list} <- Jason.decode(json) do
+              list
+            else
+              _other -> answers
+            end
+
+          given = if is_list(answers), do: Map.new(answers, &{&1["title"], &1}), else: %{}
 
           case Enum.find(titles, &(String.trim(to_string(given[&1]["answer"])) == "")) do
             nil ->
