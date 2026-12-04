@@ -100,7 +100,7 @@ defmodule Workflow.Agents do
     conversation = Workflow.Conversation.path(root, id)
     who = %{work: id, step: step.name, role: step.actor}
     prompt = message(step, work, said, snapshot)
-    tools = Enum.map(agent.tools, &@tools[&1]) ++ decide(agent, decided) ++ ask(agent, work)
+    tools = tools(agent) ++ decide(agent, decided) ++ ask(agent, work)
 
     # A Claude Code agent also has the plugin's MCP servers, as Alloy runs its tools.
     tools =
@@ -108,7 +108,7 @@ defmodule Workflow.Agents do
         do: tools ++ Workflow.Mcp.tools(step.actor),
         else: tools
 
-    system = if(:write in agent.tools, do: agent.brief <> @writer, else: agent.brief) <> skills
+    system = system(agent, skills)
     Workflow.Conversation.begun(conversation, who, system, tools)
     Workflow.Conversation.append(conversation, who, :prompt, prompt)
 
@@ -165,6 +165,15 @@ defmodule Workflow.Agents do
       _ok -> {review, nil}
     end
   end
+
+  @doc "The tool modules an agent's template names."
+  @spec tools(map()) :: [module()]
+  def tools(agent), do: Enum.map(agent.tools, &@tools[&1])
+
+  @doc "An agent's system prompt: its brief, what every writer is told, and its skills."
+  @spec system(map(), String.t()) :: String.t()
+  def system(agent, skills \\ ""),
+    do: if(:write in agent.tools, do: agent.brief <> @writer, else: agent.brief) <> skills
 
   # This kind of agent's skills: the plugin's `skills/<role>`, its settings entry's
   # (the one it runs on), and what the work was handed in with for its role, read
@@ -385,7 +394,9 @@ defmodule Workflow.Agents do
   defp project(_work), do: nil
 
   # A reviewer answers through this, so nothing is read out of its prose.
-  defp decide(%{decides: decides} = agent, decided) when decides in [true, :may] do
+  @doc "The `decide` tool of an agent that decides, kept in `decided`; none for one that does not."
+  @spec decide(map(), pid()) :: list()
+  def decide(%{decides: decides} = agent, decided) when decides in [true, :may] do
     [
       Alloy.Tool.inline(
         name: "decide",
@@ -408,62 +419,74 @@ defmodule Workflow.Agents do
     ]
   end
 
-  defp decide(_agent, _decided), do: []
+  def decide(_agent, _decided), do: []
 
   # The product manager's questions go to the person as a round on the work's
   # page; the work then waits on its `answers` event (`Workflow.Interview`).
   defp ask(%{asks: true}, %{"id" => id, "root" => root}) do
     [
-      Alloy.Tool.inline(
-        name: "ask",
-        description:
-          "Ask the person one round of questions, answered on the work's page. End your " <>
-            "turn after it: the answers come back in your next message.",
-        input_schema: %{
-          type: "object",
-          properties: %{
-            questions: %{
-              type: "array",
-              minItems: 1,
-              items: %{
-                type: "object",
-                properties: %{
-                  title: %{type: "string"},
-                  body: %{type: "string"},
-                  recommended: %{type: "string", description: "The answer a \"yes\" accepts"},
-                  options: %{
-                    type: "array",
-                    items: %{type: "string"},
-                    minItems: 2,
-                    maxItems: 4,
-                    description:
-                      "The choices the person picks from, the recommended one first. " <>
-                        "They can always write their own instead."
-                  }
-                },
-                required: ["title", "body", "recommended"]
-              }
-            }
-          },
-          required: ["questions"]
-        },
-        execute: fn %{"questions" => questions}, _context ->
-          case Workflow.Server.call("ask", %{"work" => id, "questions" => questions}) do
-            {:ok, %{"round" => _n} = reply} ->
-              Workflow.Interview.asked(root, id, reply, questions)
+      ask_tool(fn questions ->
+        case Workflow.Server.call("ask", %{"work" => id, "questions" => questions}) do
+          {:ok, %{"round" => _n} = reply} ->
+            Workflow.Interview.asked(root, id, reply, questions)
 
-              {:ok,
-               "Round #{reply["round"]} is with the person at #{reply["url"]}. End your turn now."}
+            {:ok,
+             "Round #{reply["round"]} is with the person at #{reply["url"]}. End your turn now."}
 
-            refused ->
-              {:error, "The round was not taken: #{inspect(refused)}"}
-          end
+          refused ->
+            {:error, "The round was not taken: #{inspect(refused)}"}
         end
-      )
+      end)
     ]
   end
 
   defp ask(_agent, _work), do: []
+
+  @doc "The `ask` tool: one round of questions, handed to `send`, which answers what the agent is told."
+  @spec ask_tool(([map()] -> {:ok, String.t()} | {:error, String.t()})) :: Alloy.Tool.Inline.t()
+  def ask_tool(send) do
+    Alloy.Tool.inline(
+      name: "ask",
+      description:
+        "Ask the person one round of questions, answered on the work's page. End your " <>
+          "turn after it: the answers come back in your next message.",
+      input_schema: %{
+        type: "object",
+        properties: %{
+          questions: %{
+            type: "array",
+            minItems: 1,
+            items: %{
+              type: "object",
+              properties: %{
+                title: %{type: "string"},
+                body: %{type: "string"},
+                recommended: %{type: "string", description: "The answer a \"yes\" accepts"},
+                guide: %{
+                  type: "string",
+                  description:
+                    "For the chat that puts this to the person, never shown to them: what " <>
+                      "the answer has to settle, and what you do if they do not mind."
+                },
+                options: %{
+                  type: "array",
+                  items: %{type: "string"},
+                  minItems: 2,
+                  maxItems: 4,
+                  description:
+                    "The choices the person picks from, the recommended one first. " <>
+                      "They can always write their own instead."
+                }
+              },
+              required: ["title", "body", "recommended"]
+            }
+          }
+        },
+        required: ["questions"]
+      },
+      execute: fn %{"questions" => questions}, _context -> send.(questions) end
+    )
+  end
 
   defp outcome({:ok, result}), do: "#{result.status}, #{result.turns} turns"
   defp outcome({:error, result}), do: "failed: #{inspect(result.error)}"

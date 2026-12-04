@@ -1,0 +1,12 @@
+title: Add a tool
+journey: borrow-a-tool
+story: >
+  As a steward, I want to add a tool to the library so that members can find and reserve it. The minimum is that an added tool can be reserved.
+rules:
+  - rule: Only a steward adds or changes a tool.
+    scenarios:
+      - happy: A steward adds a ladder and members can see it.
+        enforce: true
+      - fails: A member has no way to add a tool.
+        enforce: false
+questions: []

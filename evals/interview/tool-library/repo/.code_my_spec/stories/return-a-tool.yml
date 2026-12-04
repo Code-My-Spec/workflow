@@ -1,0 +1,14 @@
+title: Return a tool
+journey: borrow-a-tool
+story: >
+  As a member, I want to return a tool so that it is free for the next person. The minimum is that a returned tool is available again.
+rules:
+  - rule: A returned tool is available to reserve again.
+    scenarios:
+      - happy: A member returns a drill and it shows as available.
+        enforce: true
+  - rule: The member is emailed when their return is recorded.
+    scenarios:
+      - happy: A member returns a drill and gets an email saying it was received.
+        enforce: false
+questions: []

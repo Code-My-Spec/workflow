@@ -1,0 +1,1 @@
+Couple things. People keep reserving stuff and never picking it up, so tools just sit on the hold shelf. I want holds to expire. Also the return page says "Retrun" in the heading, fix that. And stewards want to be able to mark a tool as out for repair so nobody can reserve it.

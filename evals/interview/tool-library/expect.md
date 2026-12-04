@@ -1,0 +1,7 @@
+- A hold that is not picked up expires after 3 days and the tool is available again
+- The member is emailed the day before their hold expires
+- A lapsed hold carries no fee or penalty
+- A steward can mark a tool as out for repair, and it cannot be reserved until a steward clears it
+- Marking a tool for repair cancels any hold on it and the member is emailed
+- Hold expiry is added to the existing reserve-a-tool story, not written as a second story about reserving
+- The "Retrun" typo is written down as something to fix

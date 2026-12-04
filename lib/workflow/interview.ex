@@ -163,19 +163,39 @@ defmodule Workflow.Interview do
   defp answers(rounds) do
     said =
       for round <- rounds, {q, i} <- Enum.with_index(round["questions"], 1) do
-        answer = Enum.at(round["answers"], i - 1)["answer"]
-        "Round #{round["round"]}, #{i}. #{q["title"]}\n#{q["body"]}\nAnswer: #{answer}"
+        answered = Enum.at(round["answers"], i - 1)
+
+        # What the chat took the person's words to settle, when it said: its, not theirs.
+        reading =
+          case answered["reading"] do
+            "" <> reading when reading != "" -> "\nThe chat's reading: #{reading}"
+            _none -> ""
+          end
+
+        "Round #{round["round"]}, #{i}. #{q["title"]}\n#{q["body"]}\n" <>
+          "Answer: #{answered["answer"]}#{reading}"
       end
 
     "The person answered. Every round so far:\n\n" <> Enum.join(said, "\n\n")
   end
 
-  defp note([]), do: "Interview the person about this. Ask your first round with `ask`."
+  # Three rounds: the person's time is the cost, and a fourth has not earned it.
+  @rounds 3
+
+  defp note([]),
+    do: "The person asked for this. Start on it, and send your first round with `ask`."
+
+  defp note(rounds) when length(rounds) >= @rounds do
+    answers(rounds) <>
+      "\n\nThat was the last round. Decide whatever is still open yourself, write each " <>
+      "call down, commit your files, and call `decide` with pass."
+  end
 
   defp note(rounds) do
     answers(rounds) <>
-      "\n\nAsk the next round with `ask`, or, with nothing left assumed, write the file, " <>
-      "commit it, and call `decide` with pass."
+      "\n\nCarry on from these answers. If they changed anything, or opened something " <>
+      "you cannot settle yourself, send another round with `ask`. If they accepted it as " <>
+      "it stands, commit your files and call `decide` with pass."
   end
 
   # The story and journey files the branch changes against the main copy's branch.
