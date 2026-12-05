@@ -96,6 +96,10 @@ defmodule Workflow.RunTest do
         {"git", ["push" | _]} ->
           {"", 0}
 
+        # The branch's own commits touch nothing, so it is never taken for on main.
+        {"git", ["log" | _]} ->
+          {"", 0}
+
         {"git", ["diff", "--shortstat" | _]} ->
           {" 2 files changed, 3 insertions(+), 1 deletion(-)\n", 0}
 
@@ -684,7 +688,7 @@ defmodule Workflow.RunTest do
   defp stopped(dir),
     do: (Path.join([dir, "workflow", "i1.json"]) |> File.read!() |> Jason.decode!())["stopped"]
 
-  test "bounces: a coder flipping between two trees, each sent back by a failed certify, waits on its owner after eight send-backs",
+  test "bounces: a coder flipping between two trees, each sent back by a failed certify, waits on its owner after three send-backs back at a tree already sent back",
        %{tmp_dir: dir} do
     file = Path.join(works_dir(dir), "i1.json")
     # Committed, and its checks fail: certify sends every turn back to the coder.
@@ -713,24 +717,24 @@ defmodule Workflow.RunTest do
       settled()
     end)
 
-    # The first turn is already a send-back, so seven run and the eighth waits.
-    for _ <- 1..7, do: assert_received({:ran, "fix"})
+    # Sent back at t0, then t1, each new: run. At t0, t1, t0 again: two run, the third waits.
+    for _ <- 1..4, do: assert_received({:ran, "fix"})
     refute_received {:ran, _}
 
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
     assert reason =~ "waiting on its owner"
-    assert reason =~ "sent back 8 times"
+    assert reason =~ "sent back 3 times with nothing changed"
     refute File.exists?(file)
   end
 
-  test "bounces: a work whose ci is told red again and again, each in a run of its own, waits on its owner after eight send-backs",
+  test "bounces: a work sent back by red ci events, each in a run of its own, its coder flipping between two trees, counts on across the runs and waits on its owner",
        %{tmp_dir: dir} do
     works_dir(dir)
     work = checkout(dir, 1, 0) |> Map.put("agent", %{"provider" => "claude-code"})
     test = self()
 
-    # Each coder turn moves the tree, so certify, review and promote run again and
-    # the work waits at ci for the next event.
+    # Each coder turn flips the tree between t1 and t2, so certify, review and
+    # promote run again and the work waits at ci for the next event.
     {:ok, trees} = Agent.start_link(fn -> 1 end)
     cmd = Application.get_env(:workflow, :cmd)
 
@@ -741,7 +745,7 @@ defmodule Workflow.RunTest do
 
     Application.put_env(:workflow, :agents_run, fn step, _work ->
       send(test, {:ran, step.name})
-      if step.name == "fix", do: Agent.update(trees, &(&1 + 1))
+      if step.name == "fix", do: Agent.update(trees, &(3 - &1))
       {%{"status" => "pass"}, nil}
     end)
 
@@ -754,31 +758,104 @@ defmodule Workflow.RunTest do
 
     assert_received {:ran, "review"}
 
-    # Seven reds each send it back to the coder and on to ci again.
-    for _ <- 1..7 do
-      capture_log(fn ->
-        assert Workflow.Run.event("i1", "ci", %{"verdict" => "red", "failing" => ["t1"]}) == :ok
-        settled()
-      end)
-
-      assert_received {:ran, "fix"}
-      assert_received {:ran, "review"}
-      assert stopped(dir) == nil
-    end
-
-    # The eighth is not sent to the coder: the work waits on its owner.
+    # Red at t1, new: back to the coder, who moves to t2, and on to ci again.
     capture_log(fn ->
       assert Workflow.Run.event("i1", "ci", %{"verdict" => "red", "failing" => ["t1"]}) == :ok
       settled()
     end)
 
-    refute_received {:ran, _}
+    assert_received {:ran, "fix"}
+    assert_received {:ran, "review"}
+    assert stopped(dir) == nil
+
+    # Red at t2, new: run; then t1 and t2 again, each already red: two more run,
+    # and the third send-back to a tree already sent back waits on its owner.
+    capture_log(fn ->
+      assert Workflow.Run.event("i1", "ci", %{"verdict" => "red", "failing" => ["t1"]}) == :ok
+      settled()
+    end)
+
+    for _ <- 1..3, do: assert_received({:ran, "fix"})
+    refute_received {:ran, "fix"}
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
     assert reason =~ "waiting on its owner"
-    assert reason =~ "sent back 8 times"
+    assert reason =~ "sent back 3 times with nothing changed"
   end
 
-  test "bounces: a step sent to the same agent again and again with nothing moved waits on its owner after eight send-backs; the work says why",
+  test "bounces: review failing again and again at an unchanged branch waits on its owner after three send-backs",
+       %{tmp_dir: dir} do
+    works_dir(dir)
+    work = checkout(dir, 1, 0) |> Map.put("agent", %{"provider" => "claude-code"})
+    test = self()
+
+    Application.put_env(:workflow, :agents_run, fn
+      %{name: "review"}, _work ->
+        send(test, {:ran, "review"})
+        {%{"status" => "fail", "note" => "the feature is not there"}, nil}
+
+      step, _work ->
+        send(test, {:ran, step.name})
+        {%{}, nil}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
+
+    capture_log(fn ->
+      assert {%{name: "certify"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    # The review's send-back, then two that changed nothing, run; the third waits.
+    assert_received {:ran, "review"}
+    for _ <- 1..3, do: assert_received({:ran, "fix"})
+    refute_received {:ran, _}
+    assert %{"step" => "fix", "reason" => reason} = stopped(dir)
+    assert reason =~ "sent back 3 times with nothing changed"
+  end
+
+  test "bounces: a send-back after which the branch changed resets the streak", %{tmp_dir: dir} do
+    works_dir(dir)
+    work = checkout(dir, 1, 0) |> Map.put("agent", %{"provider" => "claude-code"})
+    test = self()
+
+    # The coder's first two turns each move the tree; after that it changes nothing.
+    {:ok, trees} = Agent.start_link(fn -> 1 end)
+    cmd = Application.get_env(:workflow, :cmd)
+
+    Application.put_env(:workflow, :cmd, fn
+      "git", ["rev-parse", "HEAD^{tree}"], _opts -> {"t#{min(Agent.get(trees, & &1), 3)}\n", 0}
+      command, args, opts -> cmd.(command, args, opts)
+    end)
+
+    Application.put_env(:workflow, :agents_run, fn
+      %{name: "review"}, _work ->
+        send(test, {:ran, "review"})
+        {%{"status" => "fail", "note" => "not yet"}, nil}
+
+      step, _work ->
+        send(test, {:ran, step.name})
+        Agent.update(trees, &(&1 + 1))
+        {%{}, nil}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
+
+    capture_log(fn ->
+      assert {%{name: "certify"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    # Reviews at t1, t2 and t3 each send it back at a new tree, and each runs;
+    # then send-backs at t3 that changed nothing: two run, the third waits. Six
+    # send-backs in all, and it ran on through the first five.
+    for _ <- 1..3, do: assert_received({:ran, "review"})
+    for _ <- 1..5, do: assert_received({:ran, "fix"})
+    refute_received {:ran, _}
+    assert %{"reason" => reason} = stopped(dir)
+    assert reason =~ "sent back 3 times with nothing changed"
+  end
+
+  test "bounces: a step sent to the same agent again and again with nothing moved waits on its owner after three send-backs that changed nothing; the work says why",
        %{tmp_dir: dir} do
     file = Path.join(works_dir(dir), "i1.json")
     work = checkout(dir, 0, 0) |> Map.put("agent", %{"provider" => "claude-code"})
@@ -797,13 +874,14 @@ defmodule Workflow.RunTest do
         settled()
       end)
 
-    # The first turn, then seven send-backs; the eighth is not sent.
-    for _ <- 1..8, do: assert_received({:ran, "fix"})
+    # The first turn, then a send-back that marks its tree, then two that changed
+    # nothing: each runs. The third that changed nothing is not sent.
+    for _ <- 1..4, do: assert_received({:ran, "fix"})
     refute_received {:ran, _}
 
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
     assert reason =~ "waiting on its owner"
-    assert reason =~ "sent back 8 times"
+    assert reason =~ "sent back 3 times with nothing changed"
     assert %{stopped: %{"reason" => ^reason}} = Workflow.Run.look(work)
     assert log =~ "waiting on its owner"
     # Waiting: no longer in flight, so a restart does not send it again.
@@ -832,7 +910,7 @@ defmodule Workflow.RunTest do
     assert said =~ "fix turn by the coder ended: #{words}"
 
     assert %{"step" => "fix", "reason" => reason} = stopped(dir)
-    assert reason =~ "sent back 8 times"
+    assert reason =~ "sent back 3 times with nothing changed"
     assert reason =~ words
   end
 

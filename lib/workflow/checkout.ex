@@ -520,7 +520,7 @@ defmodule Workflow.Checkout do
     update(root, id, fn found ->
       found
       # A run's send-backs are kept in flight only: a work handed in again counts afresh.
-      |> Map.put("work", Map.drop(work, ["agent", "agents", "bounces", "said"]))
+      |> Map.put("work", Map.drop(work, ["agent", "agents", "bounces", "sent_back_at", "said"]))
       |> Map.delete("stopped")
     end)
 
@@ -818,6 +818,31 @@ defmodule Workflow.Checkout do
       MapSet.disjoint?(MapSet.new(String.split(since)), MapSet.new(String.split(own)))
     else
       _unread -> false
+    end
+  end
+
+  @doc """
+  Whether everything the branch did is on `main` already: its own commits change
+  some path besides `except` (its story file), yet merging it into `main` would
+  change none. Seen live: three works sent back eight times each by review, other
+  works having landed the same features. `%{main: sha, by: "<sha> <subject>"}`,
+  `by` the main commit that last touched what the branch changed; nil otherwise,
+  for a branch that did nothing yet, one that conflicts, or one unread.
+  """
+  @spec on_main(String.t(), String.t(), [String.t()]) :: %{main: String.t(), by: String.t()} | nil
+  def on_main(root, main, except \\ []) do
+    with {:ok, touched} <-
+           git(root, ["log", "--no-merges", "--name-only", "--format=", "#{main}..HEAD"]),
+         [_ | _] = paths <- Enum.uniq(String.split(touched, "\n", trim: true)) -- except,
+         {:ok, merged} <- git(root, ["merge-tree", "--write-tree", main, "HEAD"]),
+         [tree | _] <- String.split(merged, "\n"),
+         {:ok, left} <- git(root, ["diff", "--name-only", main, tree]),
+         [] <- String.split(left, "\n", trim: true) -- except,
+         {:ok, sha} <- git(root, ["rev-parse", "--short", main]),
+         {:ok, by} <- git(root, ["log", "-1", "--format=%h %s", main, "--" | paths]) do
+      %{main: sha, by: by}
+    else
+      _not_on_main -> nil
     end
   end
 
