@@ -26,6 +26,7 @@ defmodule Workflow.Run do
     "story" => Workflow.Story,
     "journey" => Workflow.Journey,
     "interview" => Workflow.Interview,
+    "specify" => {Workflow.Interview, "specify"},
     "personas" => {Workflow.Interview, "personas"},
     "design-system" => {Workflow.Interview, "design-system"},
     "page-design" => {Workflow.Interview, "page-design"}

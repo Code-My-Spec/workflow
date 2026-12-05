@@ -694,14 +694,15 @@ defmodule Workflow.Manager do
           "`text` is the person's own words, all of them, unchanged. The product manager " <>
           "asks them what it needs on the work's page, writes the story or journey, and " <>
           "queues it. The reply names that page: give the person its link. `kind` is " <>
-          "interview unless they asked for who the product is for (personas) or how it " <>
-          "looks and reads (design-system).",
+          "interview unless they asked for who the product is for (personas), how it " <>
+          "looks and reads (design-system), or to specify one story or journey that is " <>
+          "already written (specify, its `text` naming the file).",
       input_schema: %{
         type: "object",
         properties: %{
           id: %{type: "string", description: "A short name for it"},
           text: %{type: "string"},
-          kind: %{type: "string", enum: ["interview", "personas", "design-system"]}
+          kind: %{type: "string", enum: ["interview", "specify", "personas", "design-system"]}
         },
         required: ["id", "text"]
       },
@@ -1154,7 +1155,7 @@ defmodule Workflow.Manager do
 
   # Where the person answers an interview's questions: its work's page on the server.
   defp page(%{"kind" => kind, "id" => id})
-       when kind in ["interview", "personas", "design-system", "page-design"] do
+       when kind in ["interview", "specify", "personas", "design-system", "page-design"] do
     case Workflow.Project.get(:server) do
       %{"url" => "ws" <> url, "project_id" => "" <> project} ->
         host = url |> String.split("/socket") |> hd()

@@ -156,6 +156,70 @@ defmodule Workflow.InterviewTest do
              "story s: not queued, no scenario is enforced"
   end
 
+  test "a file says what it is ready for: a stub is specified, a specified one is built" do
+    stub =
+      "title: Sign in\nstory: As an owner, I want to sign in so that I reach my books.\njourney: j\nrules:\n"
+
+    assert Workflow.Write.refused(stub) == nil
+    assert Interview.ready("story", {:ok, stub}) == :stub
+
+    specified =
+      stub <>
+        "  - rule: A person signs in\n    scenarios:\n      - happy: They sign in\n        enforce: true\n"
+
+    assert Interview.ready("story", {:ok, specified}) == :build
+    assert Interview.ready("story", {:ok, String.replace(specified, "true", "false")}) == :unbuilt
+    asked = specified <> "questions:\n  - Their own servers are listed too\n"
+    assert Interview.ready("story", {:ok, asked}) == :stub
+    assert Interview.ready("story", {:ok, specified <> "questions: []\n"}) == :build
+
+    journey = """
+    slug: j
+    title: "From nothing to signed in"
+    after: [first]
+    stages:
+      - id: arrives
+        name: Arrives
+        stories: [a, b]
+      - id: signs-in
+        name: Signs in
+        done_when: "The person sees their books"
+        stories:
+          - c
+    """
+
+    assert Interview.ready("journey", {:ok, journey}) == :stub
+
+    whole =
+      String.replace(
+        journey,
+        "    name: Arrives\n",
+        "    name: Arrives\n    done_when: \"They see the sign-in page\"\n"
+      )
+
+    assert Interview.ready("journey", {:ok, whole}) == :build
+
+    assert Interview.ready(
+             "journey",
+             {:ok, whole <> "questions:\n  - What replaces the last stage?\n"}
+           ) == :stub
+
+    assert Interview.ready("journey", {:ok, "slug: j\ntitle: T\n"}) == :stub
+    assert Interview.ready("journey", {:error, :enoent}) == :build
+  end
+
+  test "a specification conversation is its own kind: the product manager's, three rounds, its own method" do
+    assert %{name: "interview", actor: :product, agent: %{asks: true, brief: brief, rounds: 3}} =
+             current(%{}, {Interview, "specify"})
+
+    assert brief =~ "specification conversation for one story or one journey"
+    assert Workflow.Run.template("specify") == {Interview, "specify"}
+
+    assert %{agent: %{brief: intake}} = current(%{})
+    assert intake =~ "This work is intake"
+    assert intake =~ "Write no rules and no scenarios"
+  end
+
   test "with no agent named for them, the product manager runs on Fable and the designer on Opus 4.7" do
     work = %{
       "root" => ".",
