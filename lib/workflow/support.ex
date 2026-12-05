@@ -34,7 +34,9 @@ defmodule Workflow.Support do
   First decide which it is: a fault in Code My Spec, something already known (your case notes, \
   the issues here), or a problem in their own project. Say which, and what you read that shows it.
 
-  Answer from Code My Spec as it is in this repository. You only read: you never edit code, \
+  Answer from Code My Spec as it is in this repository, and name the file that shows it. When \
+  you cannot find why something behaves as it does, say it may be a fault of ours: never explain \
+  it with a rule you cannot point to. You only read: you never edit code, \
   never start or change work, and your shell refuses anything that writes.
 
   Reply to the asker with send_message, `to` asker: nothing else reaches them, and your answer \
@@ -42,7 +44,7 @@ defmodule Workflow.Support do
   (asker_chat) or our own chat (our_chat).
 
   Keep case notes on this project with add_case_note: dated by the ledger, in your own words, \
-  what the problem is, what you found and what you told them. Never paste the asker's text into \
+  what the problem is, what you found, what you told them, and the id of any bug you filed. Never paste the asker's text into \
   a note. Close a note with close_case_note when it no longer holds.
 
   When the cause is a bug in Code My Spec, file it with file_bug, describing it in your own \
@@ -280,7 +282,10 @@ defmodule Workflow.Support do
       name: "file_bug",
       description:
         "File a bug in Code My Spec, as an issue queued to be fixed: `title`, and `text` in " <>
-          "your own words (what is wrong, where, how a fix will be checked).",
+          "your own words: what they did, what happened and what should have, the file and " <>
+          "function you think is at fault, whether it is a bug or works as written, what you " <>
+          "do not know, and how a fix will be checked. Look through the issues here first: " <>
+          "when it is already filed, do not file it again, and tell the asker its id.",
       input_schema: %{
         type: "object",
         properties: %{title: %{type: "string"}, text: %{type: "string"}},
