@@ -1,0 +1,5 @@
+{
+  "name": "phoenix-contexts",
+  "description": "Phoenix contexts and Ecto for the CodeMySpec loop: where domain code lives, schemas, changesets and the standard generators.",
+  "version": "0.3.0"
+}

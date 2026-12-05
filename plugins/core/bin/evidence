@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Evidence writer for any language: one SARIF 2.1.0 file per analyzer run.
+
+  evidence run <analyzer> [--junit <file>] [--ctrf] [--scan <folder>]...
+               [--decl <regex>] [--attach <folder>] -- <command> [args...]
+  evidence stamp <analyzer> <sarif file> -- <command> [args...]
+
+Every file goes to `.code_my_spec/evidence/` in the working directory, as
+`<guid>.sarif`. The file carries its tree and commit; the path encodes nothing.
+
+`run` runs the command and prints its output as it comes. Its results are:
+  --junit <file>   one result per test of the JUnit XML the command left
+                   there, pass or fail. The file is removed first.
+  otherwise        none on exit 0, else one error holding the output's last
+                   4000 characters. A red run with no failing test gets that
+                   error too.
+`--ctrf` also writes `<id>.ctrf.json` (CTRF) from the same tests, each with
+its tags. Tags are read from the test files under each `--scan` folder:
+  journey: "<slug>"     anywhere in a file: every test in that file
+  stage: "<id>"         the next test declared below the line
+  criterion: "<id>"     the next test declared below the line
+A test is declared by a line matching `--decl`, whose first group is the
+test's name (default `fn\\s+(\\w+)`). A test in the JUnit file is matched by the
+last part of its name (after `::` or `.`), and by its file's name when two
+files declare the same name.
+`--attach <folder>` copies the folder's .png files into `<guid>/` beside the
+SARIF and lists them as attachments on the first result, or in the run's
+properties when there is none.
+
+`stamp` is for a tool that prints its own SARIF on stdout: the output is saved
+to <sarif file> and its results are kept, under the analyzer's name.
+
+Both fill in invocations, versionControlProvenance and automationDetails, and
+exit with the command's status.
+
+  automationDetails.id               EVIDENCE_CONTEXT, default "manual/<git user.name or $USER>"
+  automationDetails.correlationGuid  EVIDENCE_CORRELATION, default a new uuid
+  versionControlProvenance[0].properties.tree
+      the tree tested: HEAD plus every uncommitted and untracked (not ignored)
+      file, through a temporary index. On a clean tree it is HEAD^{tree}.
+
+Python 3 standard library only.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+EVIDENCE = ".code_my_spec/evidence"
+TAIL = 4000
+TAG = re.compile(r'\b(journey|stage|criterion): "([^"]+)"')
+
+
+def usage():
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(2)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def git(*args, cwd=None, env=None):
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+    except OSError:
+        return None
+    out = done.stdout.strip()
+    return out if done.returncode == 0 and out else None
+
+
+def file_uri(path):
+    return "file://" + quote(str(path).rstrip("/") + "/")
+
+
+def tested_tree():
+    top = git("rev-parse", "--show-toplevel")
+    fd, index = tempfile.mkstemp(prefix="evidence-index-")
+    os.close(fd)
+    os.unlink(index)
+    env = {**os.environ, "GIT_INDEX_FILE": index}
+    try:
+        if git("read-tree", "HEAD", cwd=top, env=env) is None and not os.path.exists(index):
+            return None
+        subprocess.run(["git", "add", "-A"], cwd=top, env=env, capture_output=True)
+        return git("write-tree", cwd=top, env=env)
+    finally:
+        for leftover in (index, index + ".lock"):
+            if os.path.exists(leftover):
+                os.unlink(leftover)
+
+
+def provenance():
+    head = git("rev-parse", "HEAD")
+    url = git("remote", "get-url", "origin")
+    if url:
+        url = re.sub(r"\A([a-z][a-z0-9+.-]*://)[^/@]*@", r"\1", url, flags=re.I)
+    elif top := git("rev-parse", "--show-toplevel"):
+        url = file_uri(top)
+    found = {
+        "repositoryUri": url,
+        "revisionId": head,
+        "branch": git("symbolic-ref", "--short", "-q", "HEAD"),
+        "properties": {"tree": tested_tree()} if head else None,
+    }
+    return {k: v for k, v in found.items() if v is not None}
+
+
+def context():
+    return os.environ.get("EVIDENCE_CONTEXT") or "manual/" + (
+        git("config", "user.name") or os.environ.get("USER") or "unknown"
+    )
+
+
+def execute(command, echo):
+    """Runs the command; returns its output (stdout and stderr together) and status."""
+    try:
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as e:
+        message = f"{command[0]}: {e.strerror}\n"
+        sys.stderr.write(message)
+        return message, 127
+    chunks = []
+    for chunk in iter(lambda: child.stdout.read1(65536), b""):
+        chunks.append(chunk)
+        if echo:
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+    return b"".join(chunks).decode("utf-8", "replace"), child.wait()
+
+
+def error(text):
+    return {"level": "error", "message": {"text": text}}
+
+
+def stamp_run(run, guid, command, status, started, ended):
+    run["invocations"] = [
+        {
+            "commandLine": shlex.join(command),
+            "arguments": command[1:],
+            "startTimeUtc": started,
+            "endTimeUtc": ended,
+            "exitCode": status,
+            "executionSuccessful": status == 0,
+            "workingDirectory": {"uri": file_uri(os.getcwd())},
+        }
+    ]
+    run["versionControlProvenance"] = [provenance()]
+    run["automationDetails"] = {
+        "id": context(),
+        "guid": guid,
+        "correlationGuid": os.environ.get("EVIDENCE_CORRELATION") or str(uuid.uuid4()),
+    }
+    return run
+
+
+def write(directory, guid, runs):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{guid}.sarif"
+    sarif = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": runs}
+    path.write_text(json.dumps(sarif))
+    sys.stderr.write(f"evidence: {path}\n")
+
+
+## Tests
+
+
+def scan(folders, decl):
+    """The tags of each declared test: {(file stem, name): {"tags": [...], "file": ..., "line": n}}."""
+    decl = re.compile(decl)
+    found = {}
+    for folder in folders:
+        for path in sorted(Path(folder).rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                lines = path.read_text().splitlines()
+            except (UnicodeDecodeError, OSError):
+                continue
+            journeys = [f"journey:{v}" for line in lines for k, v in TAG.findall(line) if k == "journey"]
+            pending = []
+            for number, line in enumerate(lines, 1):
+                pending += [f"{k}:{v}" for k, v in TAG.findall(line) if k != "journey"]
+                if declared := decl.search(line):
+                    if pending or journeys:
+                        found[(path.stem, declared.group(1))] = {
+                            "tags": journeys + pending,
+                            "file": str(path),
+                            "line": number,
+                        }
+                    pending = []
+    return found
+
+
+def tagged(scanned, suite, name):
+    short = re.split(r"::|\.", name)[-1]
+    stems = set(re.split(r"::|\.|\$|/", f"{suite}::{name}"))
+    same = [v for (stem, declared), v in scanned.items() if declared == short]
+    for (stem, declared), value in scanned.items():
+        if declared == short and stem in stems:
+            return value
+    return same[0] if len(same) == 1 else None
+
+
+def junit_tests(path):
+    """Each test of a JUnit XML file, or None when there is no such file to read."""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    tests = []
+    for suite in root.iter("testsuite"):
+        for case in suite.findall("testcase"):
+            failed = case.find("failure") if case.find("failure") is not None else case.find("error")
+            status = "failed" if failed is not None else "skipped" if case.find("skipped") is not None else "passed"
+            text = ""
+            if failed is not None:
+                parts = [failed.get("message"), failed.text, *(e.text for e in case.findall("system-err"))]
+                text = "\n".join(p.strip() for p in parts if p and p.strip())
+            tests.append(
+                {
+                    "suite": case.get("classname") or suite.get("name") or "",
+                    "name": case.get("name") or "",
+                    "status": status,
+                    "seconds": float(case.get("time") or 0),
+                    "text": text,
+                }
+            )
+    return tests
+
+
+def test_results(tests, scanned):
+    results = []
+    for test in tests:
+        if test["status"] == "skipped":
+            continue
+        result = {"ruleId": f'{test["suite"]} {test["name"]}'.strip()}
+        if test["status"] == "passed":
+            result |= {"kind": "pass", "level": "none"}
+        else:
+            result |= {"kind": "fail", "level": "error", "message": {"text": test["text"][-TAIL:] or "failed"}}
+            if at := tagged(scanned, test["suite"], test["name"]):
+                result["locations"] = [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": at["file"]},
+                            "region": {"startLine": at["line"]},
+                        }
+                    }
+                ]
+        results.append(result)
+    return results
+
+
+def write_ctrf(directory, analyzer, tests, scanned, started, ended, source):
+    report = str(uuid.uuid4())
+    rows = []
+    for test in tests:
+        at = tagged(scanned, test["suite"], test["name"]) or {}
+        row = {
+            "name": f'{test["suite"]} {test["name"]}'.strip(),
+            "status": test["status"],
+            "duration": round(test["seconds"] * 1000),
+            "suite": [test["suite"]],
+            "tags": at.get("tags", []),
+        }
+        if at:
+            row |= {"filePath": at["file"], "line": at["line"]}
+        if test["text"]:
+            row["message"] = test["text"][-TAIL:]
+        rows.append(row)
+    count = lambda status: sum(1 for row in rows if row["status"] == status)
+    ctrf = {
+        "reportFormat": "CTRF",
+        "specVersion": "0.3.0",
+        "reportId": report,
+        "timestamp": now(),
+        "generatedBy": "codemyspec evidence",
+        "results": {
+            "tool": {"name": analyzer},
+            "summary": {
+                "tests": len(rows),
+                "passed": count("passed"),
+                "failed": count("failed"),
+                "skipped": count("skipped"),
+                "pending": 0,
+                "other": 0,
+                "start": started,
+                "stop": ended,
+                "duration": ended - started,
+            },
+            "tests": rows,
+            "environment": {
+                k: v
+                for k, v in {
+                    "commit": source.get("revisionId"),
+                    "branchName": source.get("branch"),
+                    "extra": {"codemyspec.tree": source.get("properties", {}).get("tree")},
+                }.items()
+                if v is not None
+            },
+        },
+    }
+    path = directory / f"{report}.ctrf.json"
+    path.write_text(json.dumps(ctrf))
+    sys.stderr.write(f"evidence: {path}\n")
+
+
+## Attachments
+
+
+def attach(folder, directory, guid):
+    if not folder:
+        return []
+    folder = Path(folder).resolve()
+    listed = []
+    for source in sorted(folder.rglob("*.png")):
+        relative = source.relative_to(folder)
+        target = directory / guid / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        listed.append(
+            {"artifactLocation": {"uri": quote(f"{guid}/{relative}")}, "description": {"text": str(relative)}}
+        )
+    return listed
+
+
+## Commands
+
+
+def run(analyzer, rest):
+    options = {"junit": None, "ctrf": False, "scan": [], "decl": r"fn\s+(\w+)", "attach": None}
+    while rest and rest[0] != "--":
+        flag = rest.pop(0)
+        if flag == "--ctrf":
+            options["ctrf"] = True
+        elif flag in ("--junit", "--decl", "--attach") and rest:
+            options[flag[2:]] = rest.pop(0)
+        elif flag == "--scan" and rest:
+            options["scan"].append(rest.pop(0))
+        else:
+            usage()
+    command = rest[1:]
+    if not command:
+        usage()
+
+    directory = Path.cwd() / EVIDENCE
+    guid = str(uuid.uuid4())
+    if options["junit"] and os.path.exists(options["junit"]):
+        os.unlink(options["junit"])
+
+    started, began = now(), time.time()
+    out, status = execute(command, echo=True)
+    ended, finished = now(), time.time()
+
+    tests = junit_tests(options["junit"]) if options["junit"] else None
+    scanned = scan(options["scan"], options["decl"]) if tests else {}
+    if tests is None:
+        results = [] if status == 0 else [error(out[-TAIL:])]
+    else:
+        results = test_results(tests, scanned)
+        if status != 0 and not any(r.get("kind") == "fail" for r in results):
+            results.append(error(out[-TAIL:]))
+
+    body = {"tool": {"driver": {"name": analyzer}}, "results": results}
+    if attachments := attach(options["attach"], directory, guid):
+        if results:
+            results[0]["attachments"] = attachments
+        else:
+            body["properties"] = {"attachments": attachments}
+
+    body = stamp_run(body, guid, command, status, started, ended)
+    write(directory, guid, [body])
+    if options["ctrf"] and tests is not None:
+        source = body["versionControlProvenance"][0]
+        write_ctrf(directory, analyzer, tests, scanned, round(began), round(finished), source)
+    sys.exit(status)
+
+
+def tool_sarif(out):
+    """A tool's SARIF, skipping whatever it printed before the JSON."""
+    for text in (out, out[out.find("{") :] if "{" in out else ""):
+        try:
+            parsed = json.loads(text)
+        except ValueError as e:
+            reason = str(e)
+            continue
+        if isinstance(parsed, dict) and parsed.get("runs") and isinstance(parsed["runs"][0], dict):
+            return parsed["runs"], None
+        reason = "JSON, but no runs[0]"
+    return None, reason
+
+
+def stamp(analyzer, file, command):
+    directory = Path.cwd() / EVIDENCE
+    guid = str(uuid.uuid4())
+    started = now()
+    out, status = execute(command, echo=False)
+    ended = now()
+
+    kept = Path(file)
+    if not out.strip() and kept.is_file():
+        out = kept.read_text()
+    else:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(out)
+
+    runs, reason = tool_sarif(out)
+    if runs:
+        body, others = runs[0], runs[1:]
+        # The name the recipe gave wins: one tool run two ways is two analyzers.
+        body.setdefault("tool", {}).setdefault("driver", {})["name"] = analyzer
+        results = body.get("results") or []
+        if status != 0 and not any(r.get("level", "warning") in ("error", "warning") for r in results):
+            body["results"] = results + [
+                error(
+                    f"exited {status} but its SARIF names no error or warning finding; "
+                    f"the complete output is {kept.resolve()}"
+                )
+            ]
+    else:
+        others = []
+        text = (
+            f"exited {status} and printed no SARIF that parses ({reason}); "
+            f"the complete output is {kept.resolve()}\n{out[-TAIL:]}"
+        )
+        body = {"tool": {"driver": {"name": analyzer}}, "results": [error(text)] if status != 0 else []}
+
+    write(directory, guid, [stamp_run(body, guid, command, status, started, ended), *others])
+    sys.exit(status)
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "run":
+        run(argv[1], argv[2:])
+    elif len(argv) >= 5 and argv[0] == "stamp" and argv[3] == "--":
+        stamp(argv[1], argv[2], argv[4:])
+    else:
+        usage()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
