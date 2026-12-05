@@ -279,7 +279,12 @@ defmodule Workflow.Support do
 
   # This project's open case notes, and only this project's.
   defp notes(project),
-    do: Enum.filter(Manager.ledger(), &(&1["source"] == "support:#{project}"))
+    do:
+      %{"asking_project_id" => project}
+      |> Manager.ledger()
+      |> Enum.filter(
+        &(&1["asking_project_id"] == project or &1["source"] == "support:#{project}")
+      )
 
   defp notes_brief([]), do: "\nThere are no open case notes on this project.\n"
 
@@ -389,7 +394,13 @@ defmodule Workflow.Support do
         required: ["text"]
       },
       execute: fn %{"text" => text}, _context ->
-        row = %{"kind" => "note", "body" => text, "source" => "support:#{project}"}
+        row = %{
+          "kind" => "note",
+          "body" => text,
+          "source" => "support:#{project}",
+          "asking_project_id" => project
+        }
+
         {:ok, Manager.ledger_call("add_ledger_row", row)}
       end
     )

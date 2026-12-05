@@ -289,11 +289,11 @@ defmodule Workflow.Manager do
   end
 
   @doc "The project's open ledger rows, from the server; none with no server."
-  @spec ledger() :: [map()]
-  def ledger do
+  @spec ledger(map()) :: [map()]
+  def ledger(asked \\ %{}) do
     call = Application.get_env(:workflow, :manager_ledger, &Workflow.Server.call/2)
 
-    case call.("list_ledger", %{}) do
+    case call.("list_ledger", asked) do
       {:ok, %{"result" => %{"rows" => rows}}} when is_list(rows) -> rows
       _none -> []
     end
