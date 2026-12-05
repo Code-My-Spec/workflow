@@ -182,7 +182,7 @@ defmodule Workflow.StoryIdsTest do
     nothing_started(repo, "s2")
   end
 
-  test "story-ids-are-required: criterion 3 - a story hand-in carrying its text gets an id generated for the story, each rule and each scenario, written into its recorded file",
+  test "story-ids-are-required: criterion 3 - a story hand-in carrying its text gets an id generated for the story, each rule and each scenario",
        %{tmp_dir: dir} do
     {repo, hand_in} = hand_in!(dir)
 
@@ -205,20 +205,6 @@ defmodule Workflow.StoryIdsTest do
     end
 
     assert Enum.uniq(ids ++ ["r5w2n7qa"]) == ids ++ ["r5w2n7qa"]
-
-    # The recorded file holds them, and reads back the same.
-    yml = File.read!(Path.join([repo <> "-s1", "proj", "stories", "s1.yml"]))
-    # An id that starts with a digit is written quoted, as YAML would read it otherwise.
-    assert yml =~ ~r/\Aid: "?#{story_id}"?\n/
-    assert yml =~ ~r/\n    id: "?#{rule_id}"?\n/
-    assert yml =~ ~r/\n        id: "?#{happy["id"]}"?\n/
-    assert yml =~ "        id: r5w2n7qa\n"
-
-    assert {:ok, read} =
-             Workflow.StoryFile.recorded(%{"id" => "s1", "project" => "proj"}, repo <> "-s1")
-
-    assert read["story_id"] == story_id
-    assert read["rules"] == work["rules"]
   end
 
   test "story-ids-are-required: criterion 4 - a work's agent brief shows each rule and each scenario with its id" do

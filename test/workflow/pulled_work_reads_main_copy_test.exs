@@ -37,4 +37,18 @@ defmodule Workflow.PulledWorkReadsMainCopyTest do
     record = %{"kind" => "journey", "id" => "absent", "content" => nil}
     refute Map.has_key?(Workflow.Works.work(record), "stages")
   end
+
+  # Seen live (2026-12-05): the server's copy was a webhook behind, and the draft
+  # it sent was built in place of the story as specified in the repository.
+  test "a journey pulled with the server's older content is read from the main copy" do
+    older = String.replace(@journey, "it is done", "an earlier draft")
+    record = %{"kind" => "journey", "id" => "page-gets-designed", "content" => older}
+    assert %{"stages" => ["One: it is done"]} = Workflow.Works.work(record)
+  end
+
+  test "one with no file in the main copy is read from the content the server sent" do
+    content = String.replace(@journey, "page-gets-designed", "absent")
+    record = %{"kind" => "journey", "id" => "absent", "content" => content}
+    assert %{"stages" => ["One: it is done"]} = Workflow.Works.work(record)
+  end
 end

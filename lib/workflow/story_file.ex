@@ -19,31 +19,6 @@ defmodule Workflow.StoryFile do
   as `journey:`.
   """
 
-  @shape ["title", "journey", "workflow", "story", "rules", "questions"]
-
-  @doc """
-  Where the work's file goes, relative to its checkout, or nil for a work that
-  gets none: `.code_my_spec/stories/<id>.yml` where that file is in `root`, else
-  `stories/<id>.yml` (see `located/2`).
-  """
-  @spec path(map(), String.t() | nil) :: String.t() | nil
-  def path(work, root \\ nil)
-
-  def path(%{"kind" => kind} = work, root) when kind in ["story", "journey"] do
-    # Only a work handed in with what it says. One handed in again with a review or
-    # an owner's decision is not: its file would be written over with whatever came
-    # with the decision, and committed on top of a tree already reviewed.
-    cond do
-      Enum.any?(["review", "demo"], &Map.has_key?(work, &1)) -> nil
-      # Built from its file recorded in the main copy: that file is the work's already.
-      work["recorded"] == true -> nil
-      not Enum.any?(["text", "criteria", "stages" | @shape], &Map.has_key?(work, &1)) -> nil
-      true -> found(paths(work) -- [in_project(work, ".code_my_spec/journeys", work["id"])], root)
-    end
-  end
-
-  def path(_work, _root), do: nil
-
   @doc """
   Where a story's or journey's file may be, relative to its checkout, in the
   order they are read: its project's `.code_my_spec/stories/<id>.yml`, then the

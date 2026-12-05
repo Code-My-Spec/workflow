@@ -247,9 +247,10 @@ defmodule Workflow.Run do
   end
 
   # What was handed in is kept, and its decisions recorded, before anything is run.
+  # No story or journey file is written: those are the product manager's, and a
+  # work is built from the one in the repository (John, 2026-12-05).
   defp prepared(%{"id" => id, "root" => root} = work) do
     with %{} = snapshot <- Checkout.snapshot(root, id) do
-      story_file(work)
       Checkout.keep(root, id, work)
 
       # The owner's decision is an event, recorded as one pushed or posted is.
@@ -289,16 +290,6 @@ defmodule Workflow.Run do
       %{actor: :system} = step when not snapshot.dirty? -> step
       _other -> nil
     end
-  end
-
-  # A story or journey is kept in the repository, committed as the work's first
-  # commit, so it merges with the code that meets it. An issue gets no file.
-  defp story_file(%{"kind" => kind, "id" => id, "root" => root} = work) do
-    with "" <> path <- Workflow.StoryFile.path(work, root),
-         files = [{path, Workflow.StoryFile.yaml(work)}],
-         {:error, why} <-
-           Checkout.commit_files(root, files, "#{kind} #{id}: the #{kind} as handed in"),
-         do: Logger.warning("[Workflow #{id}] #{kind} file not committed: #{inspect(why)}")
   end
 
   # The checkout's own facts, and whatever more the template reads.

@@ -42,12 +42,6 @@ defmodule Workflow.StoryJourneyKeyTest do
     refute yml =~ "old"
   end
 
-  test "a story counts as handed in with its shape when it carries only a journey" do
-    work = %{"kind" => "story", "id" => "s1", "journey" => "team-setup"}
-
-    assert StoryFile.path(work) == "stories/s1.yml"
-  end
-
   @tag :tmp_dir
   test "a recorded story written with workflow is read back with its journey", %{tmp_dir: root} do
     path = Path.join([root, "stories", "s1.yml"])

@@ -1158,9 +1158,6 @@ defmodule Workflow.RouterTest do
     assert File.exists?(Path.join([dir, "works", "s1.json"]))
     assert File.dir?(repo <> "-s1")
 
-    assert File.read!(Path.join([repo <> "-s1", "proj", "stories", "s1.yml"])) =~
-             "title: Invite a teammate"
-
     # The service-run manager's own hand_in answers the same for the same input.
     hand_in =
       Enum.find(Workflow.Manager.tools(Workflow.Manager.configured()), &(&1.name == "hand_in"))
