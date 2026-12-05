@@ -11,7 +11,7 @@ defmodule Workflow.LoopTakesServerMessagesTest do
 
   setup %{tmp_dir: dir} do
     Workflow.Tellings.quiet()
-    keys = [:manager, :works_dir, :alloy_run, :manager_run, :manager_ledger, :now]
+    keys = [:manager, :works_dir, :alloy_run, :manager_run, :manager_ledger]
     was = for key <- keys, do: {key, Application.fetch_env(:workflow, key)}
     harness = System.get_env("CMS_HARNESS_ID")
     repo = Path.join(dir, "repo")
@@ -148,7 +148,7 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     assert socket.joins[@topic].params == %{"messages" => true}
   end
 
-  test "a message to support starts the asking project's conversation, and the next from it resumes it",
+  test "a message to support starts its thread's conversation, and a reply on the thread resumes it",
        %{repo: repo} do
     server_line()
     ledger([])
@@ -157,19 +157,45 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     Messages.received(message("m1", "x1", "The promote is refused."))
     assert_received {:support, first, opts}
     assert first =~ "The promote is refused."
+    assert first =~ "This is a new thread"
     assert opts[:messages] == []
     assert opts[:working_directory] == repo
     assert {AlloyClaudeCode, config} = opts[:provider]
     refute Map.has_key?(config, :provider_state)
-    assert File.exists?(Workflow.Support.file("x1"))
+    assert File.exists?(Workflow.Support.file("x1", "t-x1"))
     assert_received {:called, "read", %{"id" => "m1"}}
 
     Messages.received(message("m2", "x1", "Still refused."))
     assert_received {:support, second, opts}
     assert second =~ "Still refused."
+    refute second =~ "This is a new thread"
     assert [%Alloy.Message{} = earlier] = opts[:messages]
     assert Alloy.Message.text(earlier) =~ "The promote is refused."
     assert {AlloyClaudeCode, %{provider_state: %{session_id: "s-0"}}} = opts[:provider]
+  end
+
+  test "a new thread from the same project starts fresh, with that project's case notes" do
+    server_line()
+    ledger([note("n1", "x1", "X1 runs an old plugin.")])
+    support_run()
+
+    Messages.received(message("m1", "x1", "The promote is refused."))
+    assert_received {:support, _first, _opts}
+
+    Messages.received(message("m2", "x1", "CI is red.", %{"thread" => "t-other"}))
+    assert_received {:support, prompt, opts}
+    assert prompt =~ "on thread t-other."
+    assert prompt =~ "This is a new thread"
+    assert opts[:messages] == []
+    refute opts[:provider] |> elem(1) |> Map.has_key?(:provider_state)
+    assert opts[:system_prompt] =~ "X1 runs an old plugin."
+    assert File.exists?(Workflow.Support.file("x1", "t-other"))
+
+    # A message with no thread is a thread of its own.
+    Messages.received(message("m3", "x1", "Another thing.", %{"thread" => nil}))
+    assert_received {:support, prompt, opts}
+    assert prompt =~ "on thread m3."
+    assert opts[:messages] == []
   end
 
   test "one project's turn never sees another's conversation or case notes" do
@@ -352,7 +378,7 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     for command <- ["git log -5", "grep -rn foo lib 2>/dev/null", "mix test 2>&1", "rg 'a->b'"],
         do: assert(Guard.bash(command, :read_only) == nil, command)
 
-    state = Workflow.Support.file("y1")
+    state = Workflow.Support.file("y1", "t-y1")
 
     assert {:ok, "Refused: the loop's own state" <> _} =
              tools["read"].execute.(%{"file_path" => state}, %{working_directory: "/"})
@@ -361,9 +387,7 @@ defmodule Workflow.LoopTakesServerMessagesTest do
              tools["bash"].execute.(%{"command" => "cat #{state}"}, %{})
   end
 
-  defp at(seconds), do: Application.put_env(:workflow, :now, fn -> seconds end)
-
-  test "the manager's support setting changes how many turns in how many minutes" do
+  test "the manager's support setting changes how many turns one thread takes" do
     server_line()
     ledger([])
     support_run()
@@ -377,87 +401,80 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     )
 
     for n <- 1..2 do
-      at(1_000 + n)
       Messages.received(message("c#{n}", "x1", "Still refused."))
       assert_received {:support, _prompt, _opts}
     end
 
-    at(1_100)
     capture_log(fn -> Messages.received(message("c3", "x1", "Again.")) end)
     refute_received {:support, _prompt, _opts}
 
     assert_received {:called, "hand_in", %{"subject" => %{"title" => title}}}
-    assert title == "Support and Shop x1 keep going round: 3 messages in 10 minutes"
-
-    at(1_000 + 2 + 601)
-    Messages.received(message("c4", "x1", "Later."))
-    assert_received {:support, _prompt, _opts}
+    assert title == "Support and Shop x1 keep going round: 2 turns on this thread"
   end
 
-  test "past six turns in an hour support takes no turn, files one issue and tells everyone once" do
+  test "past ten turns on a thread support takes no turn, files one issue and tells everyone once" do
     server_line()
     ledger([])
     support_run()
 
-    for n <- 1..6 do
-      at(1_000 + n * 60)
+    for n <- 1..10 do
       Messages.received(message("m#{n}", "x1", "Still refused."))
       assert_received {:support, _prompt, _opts}
     end
 
-    at(1_500)
-
     log =
       capture_log(fn ->
-        Messages.received(message("m7", "x1", "Refused again.\nHere is the log."))
+        Messages.received(message("m11", "x1", "Refused again.\nHere is the log."))
       end)
 
     refute_received {:support, _prompt, _opts}
-    assert log =~ "m7 for x1: stopped"
-    assert_received {:called, "read", %{"id" => "m7"}}
+    assert log =~ "m11 for x1: stopped"
+    assert_received {:called, "read", %{"id" => "m11"}}
 
     assert_received {:called, "hand_in",
                      %{
                        "kind" => "issue",
-                       "id" => "support-round-x1-1500" = issue,
+                       "id" => "support-round-x1-t-x1" = issue,
                        "subject" => filed
                      }}
 
-    assert filed["title"] == "Support and Shop x1 keep going round: 7 messages in an hour"
+    assert filed["title"] == "Support and Shop x1 keep going round: 10 turns on this thread"
     assert filed["text"] =~ "project id x1"
     assert filed["text"] =~ "thread t-x1"
+    refute filed["text"] =~ "hour"
 
     assert filed["text"] =~
              "is theirs, not ours:\n\n<<<message\nRefused again.\nHere is the log.\nmessage>>>"
 
     assert_received {:called, "send", %{"to" => "project:x1/chat", "from" => "support"} = chat}
-    assert chat["text"] =~ "went back and forth 7 times in the last hour on thread t-x1"
+    assert chat["text"] =~ "10 turns on thread t-x1"
     assert chat["text"] =~ "(\"Refused again.\")"
     assert chat["text"] =~ "filed issue #{issue}"
     assert chat["text"] =~ "hold further tap-outs"
+    refute chat["text"] =~ "hour"
 
     assert_received {:called, "send", %{"to" => "chat", "text" => ours}}
-    assert ours =~ "Shop x1 (x1)" and ours =~ issue
+    assert ours =~ "Shop x1 (x1)" and ours =~ issue and ours =~ "10 turns on thread t-x1"
 
     assert_received {:called, "send",
-                     %{"to" => "project:x1/manager", "reply_to" => "m7", "text" => asker}}
+                     %{"to" => "project:x1/manager", "reply_to" => "m11", "text" => asker}}
 
-    assert asker =~ "stopped answering on this for now"
+    assert asker =~ "stopped answering on this thread: 10 turns on this thread"
+    refute asker =~ "hour"
 
-    # The eighth in the same hour is acknowledged and logged, nothing more.
-    at(1_600)
-    log = capture_log([level: :info], fn -> Messages.received(message("m8", "x1", "Hello?")) end)
-    assert log =~ "m8 for x1: not answered"
-    assert_received {:called, "read", %{"id" => "m8"}}
+    # The twelfth on the thread is acknowledged and logged, nothing more.
+    log = capture_log([level: :info], fn -> Messages.received(message("m12", "x1", "Hello?")) end)
+    assert log =~ "m12 for x1: not answered"
+    assert_received {:called, "read", %{"id" => "m12"}}
     refute_received {:support, _prompt, _opts}
     refute_received {:called, "hand_in", _}
     refute_received {:called, "send", _}
 
-    # Once the hour is past, support answers again.
-    at(1_000 + 6 * 60 + 3_600)
-    Messages.received(message("m9", "x1", "New problem."))
-    assert_received {:support, prompt, _opts}
+    # A new thread from the same project is answered.
+    Messages.received(message("m13", "x1", "New problem.", %{"thread" => "t-new"}))
+    assert_received {:support, prompt, opts}
     assert prompt =~ "New problem."
+    assert opts[:messages] == []
   end
 
   test "tap_out asks support through the message store" do

@@ -140,9 +140,13 @@ way (an older server without `send` takes the old `support_request`), and
 support's answer comes back as a message.
 
 On Code My Spec's own loop, a message to `support` is answered by
-`Workflow.Support`: one kept conversation per asking project, run read-only in
-the manager's repository, replying with `send_message`, keeping case notes on
-the ledger and filing Code My Spec bugs as issues.
+`Workflow.Support`: one kept conversation per thread, run read-only in the
+manager's repository, replying with `send_message`, keeping case notes on the
+ledger and filing Code My Spec bugs as issues. A new ask starts a fresh
+conversation; the asking project's open case notes are the only memory it
+carries across threads. After ten turns on one thread (the manager's
+`"support": {"turns": 10}`) support stops on that thread, files an issue and
+tells the asker, its chat and ours once.
 
 ## MCP endpoints
 
