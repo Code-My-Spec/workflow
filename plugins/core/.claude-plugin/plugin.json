@@ -1,0 +1,5 @@
+{
+  "name": "core",
+  "description": "The CodeMySpec loop's own rules for every project, whatever its language: the manager's tools, each role's turn, and where a project's files live.",
+  "version": "0.3.0"
+}
