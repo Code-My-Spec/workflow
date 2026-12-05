@@ -73,6 +73,7 @@ defmodule Workflow.AnEventWaitsForAHeldCheckoutTest do
     Application.delete_env(:workflow, :recipients)
 
     Application.put_env(:workflow, :manager, %{
+      "hears_every_done" => true,
       "agent" => %{"provider" => "claude-code"},
       "repo" => "/nowhere/repo"
     })

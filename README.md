@@ -131,10 +131,14 @@ pushes the main copy, the loop pushes `pushed` `{branch, commit}`.
 - `POST /mcp` is the chat's endpoint: it offers only `say` and `inbox`, and
   refuses any other tool as unknown.
 - `POST /mcp/manager` is for whoever acts as the manager: it offers the
-  manager's own tools (`hand_in`, `decide`, `look`, `tell`, `stop` and
-  `message_chat`, which sends the person's chat a message over the server
-  line, with the same inputs the service-run manager has) plus `say` and
-  `inbox`. Their calls do what the
+  manager's tools (`hand_in`, `decide`, `look`, `tell`, `stop`, `pause`,
+  `resume`, `start_task`, `tap_out`, the ledger's two, and `message_chat`,
+  which sends the person's chat a message over the server line) plus `say`
+  and `inbox`. The service-run manager's own turns have no `hand_in` or
+  `decide`: it passes requests on with `forward_request`, files faults with
+  `file_issue`, and reads, writes and runs in a work's copy with `read`,
+  `edit`, `write` and `bash` (see `Workflow.Manager.Guard` for what those
+  refuse). Their calls do what the
   service-run manager's tools do, with the `"repo"`, `"project"`, `"cap"` and
   `"agents"` from the manager settings, and answer what those tools answer.
   With no manager settings it answers 404.

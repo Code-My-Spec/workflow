@@ -88,12 +88,22 @@ defmodule Workflow.ManagerTest do
     assert is_binary(opts[:system_prompt]) and opts[:system_prompt] != ""
 
     assert opts[:tools] |> Enum.map(& &1.name) |> Enum.sort() == [
-             "decide",
-             "hand_in",
+             "add_ledger_row",
+             "bash",
+             "close_ledger_row",
+             "edit",
+             "file_issue",
+             "forward_request",
              "look",
              "message_chat",
+             "pause",
+             "read",
+             "resume",
+             "start_task",
              "stop",
-             "tell"
+             "tap_out",
+             "tell",
+             "write"
            ]
 
     # A second tell made while the first runs waits for it.
@@ -136,7 +146,11 @@ defmodule Workflow.ManagerTest do
 
     tell = Enum.find(Workflow.Manager.tools(Workflow.Manager.configured()), &(&1.name == "tell"))
 
-    assert {:ok, "i1: told."} = tell.execute.(%{"id" => "i1", "say" => "mind the migration"}, %{})
+    # Kept, and said plainly to have reached nobody yet: the work is not running.
+    assert {:ok,
+            "i1 is not running, so nobody heard this. Your words are kept, and reach its agent only when it is resumed."} =
+             tell.execute.(%{"id" => "i1", "say" => "mind the migration"}, %{})
+
     assert Workflow.Checkout.heard(root, "i1") == ["mind the migration"]
 
     assert {:ok, "There is no work i9 running."} =
@@ -154,8 +168,10 @@ defmodule Workflow.ManagerTest do
 
     brief = opts[:system_prompt] |> String.downcase() |> String.replace(~r/\s+/, " ")
 
-    assert brief =~ "you do not write the story: hand in an interview"
-    assert brief =~ "always give the person its link"
+    assert brief =~
+             "it is not yours to shape: pass it on with `forward_request`, in the person's own words"
+
+    assert brief =~ "give the person the link the reply names"
     refute brief =~ "rules and scenarios"
   end
 
@@ -171,10 +187,10 @@ defmodule Workflow.ManagerTest do
     brief = opts[:system_prompt] |> String.downcase() |> String.replace(~r/\s+/, " ")
 
     assert brief =~
-             "a push the box refuses or fails is a failure of this app, and yours to act on at once"
+             "when a work stops, or is sent back over and over, or a push or a merge fails, it is yours to put right, and you keep at it"
 
-    assert brief =~ "hand in an issue with the failure's text, without asking anyone"
-    assert brief =~ "ask only about what a person must decide"
+    assert brief =~ "tell the owner once at the start with message_chat"
+    assert brief =~ "never leave them with an error to solve"
   end
 
   test "loop-bugs-are-not-app-issues: the brief says a failure of the loop is told to the person in plain words and not handed in as an issue in this app; only a failure of the app's own code or checks is",
@@ -188,13 +204,12 @@ defmodule Workflow.ManagerTest do
 
     brief = opts[:system_prompt] |> String.downcase() |> String.replace(~r/\s+/, " ")
 
-    assert brief =~ "a failure of the loop itself"
-    assert brief =~ "a work sent back eight times"
+    assert brief =~
+             "call `tap_out`: it parks the work, tells the owner in plain words, and asks codemyspec's support for help"
 
     assert brief =~
-             "tell the person in plain words and never hand it in as an issue in this app"
+             "a fault in the app's own code that is not yours to fix now is filed with `file_issue`"
 
-    assert brief =~ "hand in an issue only for a failure of the app's own code or checks"
     refute brief =~ "a failure the loop itself reports to you"
   end
 
@@ -336,7 +351,7 @@ defmodule Workflow.ManagerTest do
     brief = prompt |> String.downcase() |> String.replace(~r/\s+/, " ")
 
     assert brief =~
-             "name that landing target (its folder and branch) to the person before the first work you hand in, and whenever you are asked where work lands"
+             "name that landing target (its folder and branch) whenever you are asked where work lands"
   end
 
   test "story-shape: hand_in takes a story's title, workflow, story, rules with scenarios and questions, and the work started (and its stories/<id>.yml) carries them",
@@ -371,7 +386,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -466,7 +481,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -567,7 +582,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -628,7 +643,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -722,7 +737,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -797,7 +812,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -870,7 +885,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -946,7 +961,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -1063,7 +1078,8 @@ defmodule Workflow.ManagerTest do
         "repo" => repo,
         "project" => "workflow",
         "agents" => agents,
-        "cap" => 1
+        "cap" => 1,
+        "hears_every_done" => true
       }),
       dir
     )
@@ -1168,7 +1184,7 @@ defmodule Workflow.ManagerTest do
 
     # The manager's tools, as the run is given them.
     Application.put_env(:workflow, :manager_run, fn message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       send(test, {:told, message})
       {:ok, %{text: "", messages: []}}
     end)
@@ -1474,7 +1490,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 
@@ -1553,7 +1569,7 @@ defmodule Workflow.ManagerTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 

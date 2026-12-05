@@ -195,6 +195,7 @@ defmodule Workflow.RunTest do
     Application.delete_env(:workflow, :recipients)
 
     Application.put_env(:workflow, :manager, %{
+      "hears_every_done" => true,
       "agent" => %{"provider" => "claude-code"},
       "repo" => "/nowhere/repo"
     })
@@ -1994,6 +1995,7 @@ defmodule Workflow.RunTest do
     Application.delete_env(:workflow, :recipients)
 
     Application.put_env(:workflow, :manager, %{
+      "hears_every_done" => true,
       "agent" => %{"provider" => "claude-code"},
       "repo" => "/nowhere/repo"
     })
@@ -2062,6 +2064,56 @@ defmodule Workflow.RunTest do
     assert notice =~ "Last decision note: the test covers the fault"
     assert notice =~ "Landed as commit c1: 2 files changed, 3 insertions(+), 1 deletion(-)"
     assert_received {"git", ["diff", "--shortstat", "c1^1", "c1"]}
+  end
+
+  # A work lands, reviewed with what `review` says, and its green ci comes in.
+  defp lands(dir, review) do
+    works_dir(dir)
+    manager()
+
+    Application.put_env(
+      :workflow,
+      :manager,
+      Map.delete(Workflow.Manager.configured(), "hears_every_done")
+    )
+
+    on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
+    Application.put_env(:workflow, :agents_run, fn _step, _work -> {review, nil} end)
+    work = checkout(dir, 1, 0) |> Map.put("agent", %{"provider" => "claude-code"})
+
+    capture_log(fn ->
+      assert {%{name: "certify"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    capture_log(fn ->
+      assert Workflow.Run.event("i1", "ci", %{"verdict" => "green"}) == :ok
+      settled()
+    end)
+
+    idle()
+  end
+
+  test "manager-handles-exceptions: a work that lands with nothing left open is not said to the manager",
+       %{tmp_dir: dir} do
+    lands(dir, %{"status" => "pass", "note" => "the test covers the fault"})
+    refute_received {:manager_told, _notice}
+  end
+
+  test "manager-handles-exceptions: a work that lands with gaps its reviewer left is said to the manager, each gap named",
+       %{tmp_dir: dir} do
+    lands(dir, %{
+      "status" => "pass",
+      "note" => "the fix is right",
+      "gaps" => ["The empty-cart case has no test.", "I could not run the browser walk."]
+    })
+
+    assert_received {:manager_told, notice}
+    assert notice =~ "issue i1: done"
+    assert notice =~ "Landed as commit c1"
+
+    assert notice =~
+             "Gaps its reviewer left, yours to close or file:\n- The empty-cart case has no test.\n- I could not run the browser walk."
   end
 
   test "manager-sees-outcome: criterion 1 - an issue done with no commit landed says that nothing landed",

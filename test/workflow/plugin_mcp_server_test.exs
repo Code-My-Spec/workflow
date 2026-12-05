@@ -122,7 +122,7 @@ defmodule Workflow.PluginMcpServerTest do
     assert_receive {:manager_opts, opts}, 5_000
     tools = named(opts[:tools])
     assert tools["mcp__fake__whoami"]
-    assert tools["hand_in"] && tools["tell"] && tools["message_chat"]
+    assert tools["resume"] && tools["tell"] && tools["message_chat"]
   end
 
   test "plugin-mcp-reaches-the-server: criterion 2 the server's url, project_id and a fresh sign-in token are put in the plugin's .mcp.json",

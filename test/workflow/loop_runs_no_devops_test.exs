@@ -49,7 +49,7 @@ defmodule Workflow.LoopRunsNoDevopsTest do
     end)
 
     Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, opts[:tools]})
+      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
       {:ok, %{text: "", messages: []}}
     end)
 

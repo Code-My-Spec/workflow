@@ -489,12 +489,28 @@ defmodule Workflow.Agents do
           type: "object",
           properties: %{
             decision: %{type: "string", enum: ["pass", "fail"]},
-            note: %{type: "string"}
+            note: %{type: "string"},
+            gaps: %{
+              type: "array",
+              items: %{type: "string"},
+              description:
+                "With a pass: each thing you were asked to check and did not or could not, " <>
+                  "and each thing you found unmet and let pass, one line each, saying what " <>
+                  "and why. Leave it out when there is none. Someone closes each one after " <>
+                  "the work lands, so never pass over one in silence."
+            }
           },
           required: ["decision"]
         },
         execute: fn input, _context ->
           said = %{"status" => input["decision"], "note" => input["note"]}
+
+          said =
+            case Enum.filter(List.wrap(input["gaps"]), &(is_binary(&1) and &1 != "")) do
+              [] -> said
+              gaps -> Map.put(said, "gaps", gaps)
+            end
+
           Agent.update(decided, fn _ -> said end)
           {:ok, "Recorded."}
         end

@@ -553,6 +553,21 @@ defmodule Workflow.Checkout do
     :ok
   end
 
+  @doc "When the work was resumed in the last hour, oldest first, in seconds."
+  @spec resumes(String.t(), String.t()) :: [integer()]
+  def resumes(root, id) do
+    now = System.os_time(:second)
+    Enum.filter(results(root, id)["resumed"] || [], &(now - &1 < 3600))
+  end
+
+  @doc "Keeps that the work was resumed now."
+  @spec resumed(String.t(), String.t()) :: :ok
+  def resumed(root, id) do
+    kept = resumes(root, id) ++ [System.os_time(:second)]
+    update(root, id, &Map.put(&1, "resumed", kept))
+    :ok
+  end
+
   @doc "Keeps why the loop gave up on the work at `step`, until it is handed in again."
   @spec stop(String.t(), String.t(), String.t(), String.t()) :: :ok
   def stop(root, id, step, reason) do
@@ -697,6 +712,7 @@ defmodule Workflow.Checkout do
   """
   @spec outcome(String.t(), String.t()) :: %{
           note: String.t() | nil,
+          gaps: [String.t()],
           landed: {String.t(), String.t() | nil} | nil
         }
   def outcome(dir, id) do
@@ -731,7 +747,7 @@ defmodule Workflow.Checkout do
           nil
       end
 
-    %{note: note, landed: landed}
+    %{note: note, gaps: List.wrap(get_in(last, ["review", "gaps"])), landed: landed}
   end
 
   @doc "The output of `git diff --stat <main>...HEAD` for the checkout."

@@ -21,6 +21,7 @@ defmodule Workflow.Run do
 
   @templates %{
     "issue" => {Workflow.Steps, "issue"},
+    "task" => {Workflow.Steps, "task"},
     "story" => Workflow.Story,
     "journey" => Workflow.Journey,
     "interview" => Workflow.Interview,
@@ -94,6 +95,56 @@ defmodule Workflow.Run do
     unfly(work, {"stopped", nil})
     close_browser(id)
     Checkout.remove(repo, kind, id, work["project"])
+  end
+
+  # Why a paused work is stopped, and a task held for the manager to write.
+  @paused "paused by the manager"
+  @held "held for the manager to write"
+
+  @doc """
+  Pauses a work in flight: the turn running on it is ended and waited on, and
+  the work is kept, stopped as paused at the step it was on, its checkout and
+  its agents' conversations as they were. Its slot is freed. `{:ok, step}`, or
+  `:none` for a work with no turn running. Nobody is told: the one who paused
+  it knows.
+  """
+  @spec pause(map()) :: {:ok, String.t()} | :none
+  def pause(%{"repo" => repo, "kind" => kind, "id" => id}) do
+    root = Checkout.root(repo, id)
+
+    with pid when is_pid(pid) <- :global.whereis_name({__MODULE__, :turns, root}),
+         %{} = work <- Enum.find(read_works(works_dir()), &(&1["id"] == id)) do
+      step = (look(%{"id" => id, "kind" => kind, "root" => root}) || %{})[:step] || "work"
+      # Kept before the turn is ended, so the one watching it knows why it went down.
+      Checkout.stop(root, id, step, @paused)
+      end_turns(root)
+      work = Map.put_new(work, "root", root)
+      say(work, "paused at #{step}")
+      unfly(work, {"stopped", step})
+      close_browser(id)
+      {:ok, step}
+    else
+      _no_turn -> :none
+    end
+  end
+
+  defp paused?(%{"root" => root, "id" => id}),
+    do: match?(%{"reason" => @paused}, Checkout.stopped(root, id))
+
+  defp paused?(_work), do: false
+
+  # A task the manager writes itself: its copy is made and no agent is put on
+  # it. The manager commits there and resumes it, and it goes on to its checks
+  # and its review as any work does.
+  defp held(work, step) do
+    Checkout.stop(work["root"], work["id"], step.name, @held)
+
+    land(
+      work,
+      "its copy is made at #{work["root"]}, and it is #{@held} at #{step.name}. " <>
+        "Write and commit there, then resume it",
+      {"stopped", step.name}
+    )
   end
 
   # The name of the kind's merge step that sends a refused merge back to an agent.
@@ -582,6 +633,10 @@ defmodule Workflow.Run do
         stop(work, step, "stopped: #{note}")
         {step, "stopped: #{note}"}
 
+      %{agent: _} = step when is_map_key(work, "hold") ->
+        held(work, step)
+        {step, "started"}
+
       %{agent: _} = step ->
         case Agents.provider(step, work) do
           {:ok, _provider} ->
@@ -624,7 +679,10 @@ defmodule Workflow.Run do
         :ok
 
       {:DOWN, ^ref, :process, _pid, reason} ->
-        stop(work, step, "its turns went down: #{Exception.format_exit(reason)}")
+        # Paused (see `pause/1`): it is kept as it is, and nobody is told.
+        if paused?(work),
+          do: :ok,
+          else: stop(work, step, "its turns went down: #{Exception.format_exit(reason)}")
     end
   end
 
@@ -693,6 +751,9 @@ defmodule Workflow.Run do
     case to_coder(step(work), work) do
       %{stop: true, note: note} = step ->
         stop(work, step, "stopped: #{note}")
+
+      %{agent: _} = step when is_map_key(work, "hold") ->
+        held(work, step)
 
       %{agent: _} = step ->
         case Agents.provider(step, work) do
@@ -1207,32 +1268,44 @@ defmodule Workflow.Run do
     unfly(work, ended)
     close_browser(id)
 
-    if Workflow.Manager.configured(),
+    if manager = Workflow.Manager.configured(),
       do:
         Project.task(fn ->
-          Workflow.Messages.say(
-            "manager",
-            "workflow",
-            "#{kind} #{id}: #{how}#{outcome(work, how)}"
-          )
+          with "" <> outcome <- outcome(work, how, manager["hears_every_done"] == true),
+               do: Workflow.Messages.say("manager", "workflow", "#{kind} #{id}: #{how}#{outcome}")
         end)
   end
 
-  # A work done says what it left, so the manager can tell an empty one from a real one.
-  defp outcome(%{"id" => id} = work, "done") do
-    %{note: note, landed: landed} = Checkout.outcome(work["repo"] || work["root"], id)
+  # A work done says what it left, so the manager can tell an empty one from a
+  # real one. The manager handles what goes wrong, so a work that landed with
+  # nothing left open is not said to it at all (nil), unless its settings ask to
+  # hear every one (`"hears_every_done"`): one that landed nothing, or whose
+  # reviewer left gaps, always is.
+  defp outcome(%{"id" => id} = work, "done", every?) do
+    %{note: note, gaps: gaps, landed: landed} =
+      Checkout.outcome(work["repo"] || work["root"], id)
 
-    landed =
-      case landed do
-        nil -> "Nothing landed."
-        {commit, nil} -> "Landed as commit #{commit}."
-        {commit, stat} -> "Landed as commit #{commit}: #{stat}."
-      end
+    if every? or gaps != [] or is_nil(landed) do
+      landed =
+        case landed do
+          nil -> "Nothing landed."
+          {commit, nil} -> "Landed as commit #{commit}."
+          {commit, stat} -> "Landed as commit #{commit}: #{stat}."
+        end
 
-    "\n\n" <> landed <> "\nLast decision note: " <> (note || "none") <> said_by_ci(work)
+      "\n\n" <>
+        landed <> "\nLast decision note: " <> (note || "none") <> left(gaps) <> said_by_ci(work)
+    end
   end
 
-  defp outcome(_work, _how), do: ""
+  defp outcome(_work, _how, _every?), do: ""
+
+  defp left([]), do: ""
+
+  defp left(gaps),
+    do:
+      "\nGaps its reviewer left, yours to close or file:\n" <>
+        Enum.map_join(gaps, "\n", &("- " <> &1))
 
   # What the ci event that finished the work said, as a skipped verdict says why
   # no ci ran; nothing where it said nothing, as a green one most often does.

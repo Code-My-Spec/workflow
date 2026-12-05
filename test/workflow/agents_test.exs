@@ -6,6 +6,30 @@ defmodule Workflow.AgentsTest do
 
   alias Workflow.Agents
 
+  test "a reviewer's decide keeps the gaps it names, and none when it names none" do
+    {:ok, decided} = Agent.start_link(fn -> nil end)
+    [decide] = Agents.decide(%{decides: true}, decided)
+
+    assert {:ok, "Recorded."} =
+             decide.execute.(
+               %{
+                 "decision" => "pass",
+                 "note" => "ok",
+                 "gaps" => ["No test for an empty cart.", ""]
+               },
+               %{}
+             )
+
+    assert Agent.get(decided, & &1) == %{
+             "status" => "pass",
+             "note" => "ok",
+             "gaps" => ["No test for an empty cart."]
+           }
+
+    assert {:ok, "Recorded."} = decide.execute.(%{"decision" => "pass"}, %{})
+    assert Agent.get(decided, & &1) == %{"status" => "pass", "note" => nil}
+  end
+
   test "static-review: a reviewer's prompt carries the section, a coder's does not" do
     Application.put_env(:workflow, :cmd, fn
       "git", ["diff", "--stat", "main...HEAD"], _opts -> {" 1 file changed, 2 insertions(+)\n", 0}

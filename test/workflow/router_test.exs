@@ -802,7 +802,23 @@ defmodule Workflow.RouterTest do
              Jason.decode!(conn.resp_body)
 
     names = tools |> Enum.map(& &1["name"]) |> Enum.sort()
-    assert names == ["decide", "hand_in", "inbox", "look", "message_chat", "say", "stop", "tell"]
+
+    assert names == [
+             "add_ledger_row",
+             "close_ledger_row",
+             "decide",
+             "hand_in",
+             "inbox",
+             "look",
+             "message_chat",
+             "pause",
+             "resume",
+             "say",
+             "start_task",
+             "stop",
+             "tap_out",
+             "tell"
+           ]
 
     for tool <- tools do
       assert %{"type" => "object"} = tool["inputSchema"]
@@ -934,7 +950,18 @@ defmodule Workflow.RouterTest do
     File.mkdir_p!(root)
     Workflow.Checkout.keep(root, "i1", %{"kind" => "issue", "id" => "i1", "text" => "Fix it."})
 
-    assert %{"result" => %{"content" => [%{"text" => "i1: told."}]} = result} =
+    # Kept, and said plainly to have reached nobody yet: the work is not running.
+    assert %{
+             "result" =>
+               %{
+                 "content" => [
+                   %{
+                     "text" =>
+                       "i1 is not running, so nobody heard this. Your words are kept, and reach its agent only when it is resumed."
+                   }
+                 ]
+               } = result
+           } =
              call_tool("/mcp/manager", 1, "tell", %{"id" => "i1", "say" => "use the helper"})
 
     refute result["isError"]
@@ -971,7 +998,9 @@ defmodule Workflow.RouterTest do
 
     listed = post_to("/mcp/manager", %{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
     assert listed.status == 200
-    assert %{"result" => %{"tools" => [_, _, _, _, _, _, _, _]}} = Jason.decode!(listed.resp_body)
+
+    assert %{"result" => %{"tools" => [_, _, _, _, _, _, _, _, _, _, _, _, _, _]}} =
+             Jason.decode!(listed.resp_body)
 
     # No recipient named manager: an inbox, read by whoever acts as the manager.
     assert %{"result" => %{"content" => [%{"text" => kept}]} = result} =
@@ -1030,7 +1059,7 @@ defmodule Workflow.RouterTest do
     assert %{"result" => %{"tools" => tools}} = Jason.decode!(listed.resp_body)
 
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
-             ~w(decide hand_in inbox look message_chat say stop tell)
+             ~w(add_ledger_row close_ledger_row decide hand_in inbox look message_chat pause resume say start_task stop tap_out tell)
 
     # A say to the manager is delivered by its recipient kind: one user message on its socket.
     assert %{"result" => %{"content" => [%{"text" => answer}]} = result} =
