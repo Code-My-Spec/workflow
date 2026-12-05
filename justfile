@@ -5,7 +5,7 @@ export MIX_ENV := "test"
 
 # The plugins a package carries, and the ones a project runs with when neither
 # its config.json nor its server names any (a Phoenix project's).
-plugins := "core hosting elixir phoenix-web phoenix-contexts ash"
+plugins := "core hosting elixir phoenix-web phoenix-contexts ash rust dioxus"
 default_plugins := "core hosting elixir phoenix-web phoenix-contexts"
 
 # Make a new copy of this project runnable, once, after the loop makes it.
@@ -25,7 +25,7 @@ certify dir:
 
 # Build the prod release and its Homebrew tarball (on an Apple silicon Mac), then
 # print the tarball's path and sha256 for packaging/codemyspec.rb. `app` is
-# the CodeMySpec app's repository: its plugins (core, hosting, elixir, phoenix-web, phoenix-contexts, ash) and its interview skill go
+# the CodeMySpec app's repository: its plugins (core, hosting, elixir, phoenix-web, phoenix-contexts, ash, rust, dioxus) and its interview skill go
 # into the release as the default plugin and instructions that `workflow init` writes.
 package app="":
     @test -n "{{app}}" || { echo "just package: give the app repository's path: just package <path>" >&2; exit 1; }
@@ -33,7 +33,7 @@ package app="":
     @for p in {{plugins}}; do test -f "{{app}}/plugins/$p/.claude-plugin/plugin.json" || { echo "just package: {{app}} has no plugin plugins/$p (with .claude-plugin/plugin.json)" >&2; exit 1; }; done
     @test -f "{{app}}/plugins/claude/directory/skills/interview/SKILL.md" || { echo "just package: {{app}} has no instructions file plugins/claude/directory/skills/interview/SKILL.md" >&2; exit 1; }
     @# The tarball is public: personal paths, emails (but example.com and its subdomains, yourdomain placeholders and Resend's public resend.dev test addresses; kamal-proxy's own /home/kamal-proxy on a server) and key-shaped values in what it would carry stop the build, each named by file and line.
-    @found=$(grep -rnoIE -e '/(Users|Volumes|home)/[^ )`"]*' -e '~/(Documents|Desktop|Downloads|github|Projects|src|code|dev)/[^ )`"]*' -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -e '(sk-[A-Za-z0-9]{16,}|sk_(live|test)_[A-Za-z0-9]+|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]+|whsec_[A-Za-z0-9+/=]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY)' "{{app}}/plugins/core" "{{app}}/plugins/hosting" "{{app}}/plugins/elixir" "{{app}}/plugins/phoenix-web" "{{app}}/plugins/phoenix-contexts" "{{app}}/plugins/ash" "{{app}}/plugins/claude/directory/skills/interview/SKILL.md" | grep -vE '@(([A-Za-z0-9-]+\.)*example\.(com|org|net)|yourdomain\.[a-z]+|resend\.dev)$' | grep -vE ':/home/kamal-proxy/'); if [ -n "$found" ]; then echo "just package: these would ship in the public tarball; clean them in the app repository, then build again:" >&2; echo "$found" >&2; exit 1; fi
+    @found=$(grep -rnoIE -e '/(Users|Volumes|home)/[^ )`"]*' -e '~/(Documents|Desktop|Downloads|github|Projects|src|code|dev)/[^ )`"]*' -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -e '(sk-[A-Za-z0-9]{16,}|sk_(live|test)_[A-Za-z0-9]+|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]+|whsec_[A-Za-z0-9+/=]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY)' "{{app}}/plugins/core" "{{app}}/plugins/hosting" "{{app}}/plugins/elixir" "{{app}}/plugins/phoenix-web" "{{app}}/plugins/phoenix-contexts" "{{app}}/plugins/ash" "{{app}}/plugins/rust" "{{app}}/plugins/dioxus" "{{app}}/plugins/claude/directory/skills/interview/SKILL.md" | grep -vE '@(([A-Za-z0-9-]+\.)*example\.(com|org|net)|yourdomain\.[a-z]+|resend\.dev)$' | grep -vE ':/home/kamal-proxy/'); if [ -n "$found" ]; then echo "just package: these would ship in the public tarball; clean them in the app repository, then build again:" >&2; echo "$found" >&2; exit 1; fi
     MIX_ENV=prod mix deps.get
     MIX_ENV=prod mix release --overwrite
     rm -rf _build/prod/rel/workflow/plugin _build/prod/rel/workflow/plugins _build/prod/rel/workflow/instructions.md

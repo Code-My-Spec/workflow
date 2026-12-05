@@ -159,7 +159,7 @@ defmodule Workflow.ReleaseRecipeTest do
 
     app = Path.join(root, "app")
 
-    for name <- ~w(core hosting elixir phoenix-web phoenix-contexts ash) do
+    for name <- ~w(core hosting elixir phoenix-web phoenix-contexts ash rust dioxus) do
       File.mkdir_p!(Path.join(app, "plugins/#{name}/.claude-plugin"))
       File.write!(Path.join(app, "plugins/#{name}/.claude-plugin/plugin.json"), ~s({"name": "p"}))
     end

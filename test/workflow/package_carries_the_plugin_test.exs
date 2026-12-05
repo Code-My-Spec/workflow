@@ -2,7 +2,7 @@ defmodule Workflow.PackageCarriesThePluginTest do
   use ExUnit.Case, async: false
 
   @tarball "codemyspec-darwin-arm64.tar.gz"
-  @plugins ~w(core hosting elixir phoenix-web phoenix-contexts ash)
+  @plugins ~w(core hosting elixir phoenix-web phoenix-contexts ash rust dioxus)
   @plugin "plugins/core"
   @instructions "plugins/claude/directory/skills/interview/SKILL.md"
 
