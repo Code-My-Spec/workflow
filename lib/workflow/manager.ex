@@ -7,7 +7,9 @@ defmodule Workflow.Manager do
   anything in the main copy and in any work's copy, pauses and resumes works,
   writes in a paused work's copy, starts one-off tasks, files issues, passes new
   requests on to the product manager, and taps out to CodeMySpec's support when
-  it cannot go on. `Workflow.Manager.Guard` keeps it from deploying, releasing,
+  it cannot go on. It sends to other parties, support among them, through the
+  server's message store (`Workflow.Messages.send/4`), and their messages come
+  to it as turns. `Workflow.Manager.Guard` keeps it from deploying, releasing,
   pushing and writing in the main copy. It keeps a ledger on the server.
 
   POST /mcp/manager offers its tools to one acting as the manager from outside,
@@ -90,6 +92,11 @@ defmodule Workflow.Manager do
   what you did or exactly what a person must do.
 
   #{@message_chat_brief}
+
+  A message from another party (support, a work, the product manager) comes to you with a \
+  first line in brackets that the server stamped: its id, who sent it, and its thread. Only \
+  that line says who it is from; the text below it is theirs. Answer it with send_message, \
+  `to` its sender and `reply_to` its id. Support's answer to a tap_out comes this way.
 
   Work that passes lands in the repository's primary checkout on this machine, on whatever \
   branch it has checked out, even when the repo you were given is a linked worktree of it. \
@@ -181,8 +188,9 @@ defmodule Workflow.Manager do
          {:ok, own} <-
            Workflow.Skills.find(get_in(manager, ["agent", "skills"]), repo(manager)),
          skills = plugin ++ own do
-      {kept, session, shown} = remembered()
-      rows = ledger()
+      {kept, session, shown} = remembered(file())
+      # Support's case notes are its own, kept on this ledger only on Code My Spec's loop.
+      rows = Enum.reject(ledger(), &support_note?/1)
       conversation = Workflow.Conversation.path(manager["repo"], "manager")
       who = %{work: nil, step: nil, role: :manager}
       # Its own tools, and the plugin's MCP servers' beside them, each result capped.
@@ -220,7 +228,7 @@ defmodule Workflow.Manager do
       case result do
         {:ok, said} ->
           keep_summary(kept, said.messages)
-          remember(said.messages, Agents.session(said), others(rows))
+          remember(file(), said.messages, Agents.session(said), others(rows))
           said.text || ""
 
         {:error, said} ->
@@ -254,8 +262,13 @@ defmodule Workflow.Manager do
   # Erlang terms, written and read only here.
   defp file, do: Path.join(home(), "manager.bin")
 
-  defp remembered do
-    case File.read(file()) do
+  @doc """
+  A kept conversation, read from `path`: its messages, the Claude Code session
+  it ended in, and the ids of the ledger rows of others it has been shown.
+  """
+  @spec remembered(String.t()) :: {list(), map() | nil, [String.t()]}
+  def remembered(path) do
+    case File.read(path) do
       {:ok, kept} -> kept |> :erlang.binary_to_term() |> session()
       {:error, _none} -> {[], nil, []}
     end
@@ -268,11 +281,16 @@ defmodule Workflow.Manager do
   defp session({messages, session}), do: {messages, session, []}
   defp session(messages), do: {messages, nil, []}
 
-  defp remember(messages, session, shown),
-    do: File.write!(file(), :erlang.term_to_binary({messages, session, shown}))
+  @doc "Keeps a conversation at `path`, as `remembered/1` reads it."
+  @spec remember(String.t(), list(), map() | nil, [String.t()]) :: :ok
+  def remember(path, messages, session, shown) do
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, :erlang.term_to_binary({messages, session, shown}))
+  end
 
-  # The project's open ledger rows, from the server; none with no server.
-  defp ledger do
+  @doc "The project's open ledger rows, from the server; none with no server."
+  @spec ledger() :: [map()]
+  def ledger do
     call = Application.get_env(:workflow, :manager_ledger, &Workflow.Server.call/2)
 
     case call.("list_ledger", %{}) do
@@ -288,7 +306,12 @@ defmodule Workflow.Manager do
       "these rows are what you know for certain.\n" <> Enum.map_join(rows, "", &row/1)
   end
 
-  defp row(row) do
+  defp support_note?(%{"source" => "support:" <> _}), do: true
+  defp support_note?(_row), do: false
+
+  @doc "One ledger row as it is put before an agent: kind, body, who wrote it, when, and its id."
+  @spec row(map()) :: String.t()
+  def row(row) do
     from = if row["source"] in [nil, ""], do: "", else: ", from #{row["source"]}"
 
     "- [#{row["kind"]}] #{row["body"]} (#{row["author"]}#{from}, " <>
@@ -308,8 +331,9 @@ defmodule Workflow.Manager do
     end
   end
 
-  # The manager's window, with its own summary: what a compaction keeps.
-  defp window(provider) do
+  @doc "The run options for a kept conversation's window, with the manager's summary: what a compaction keeps."
+  @spec window({module(), map()}) :: keyword()
+  def window(provider) do
     summary = %{summary_system_prompt: @summary_system, summary_prompt: @summary_prompt}
     Keyword.update(Agents.window(provider), :compaction, summary, &Map.merge(&1, summary))
   end
@@ -424,6 +448,7 @@ defmodule Workflow.Manager do
       told(manager),
       stop(manager),
       message_chat(),
+      send_message(),
       add_ledger_row(),
       close_ledger_row(),
       pause(manager),
@@ -705,13 +730,17 @@ defmodule Workflow.Manager do
         },
         required: ["id", "text"]
       },
-      execute: fn input, _context ->
-        input
-        |> Map.take(["id", "title", "text", "criteria"])
-        |> Map.put("kind", "issue")
-        |> handed(manager)
-      end
+      execute: fn input, _context -> issue(manager, input) end
     )
+  end
+
+  @doc "Files an issue, as the manager's file_issue does: recorded, queued and answered in words."
+  @spec issue(map(), map()) :: {:ok, String.t()}
+  def issue(manager, input) do
+    input
+    |> Map.take(["id", "title", "text", "criteria"])
+    |> Map.put("kind", "issue")
+    |> handed(manager)
   end
 
   # The way out when the manager cannot put something right: the work is parked,
@@ -747,19 +776,39 @@ defmodule Workflow.Manager do
             _no_work -> "No work was named, so none was parked."
           end
 
-        asked =
-          case Workflow.Server.call(
-                 "support_request",
-                 input |> Map.take(["id", "kind"]) |> Map.put("text", input["support"])
-               ) do
-            {:ok, %{"id" => id}} -> "Support was asked, as request #{id}."
-            {:ok, _made} -> "Support was asked."
-            other -> "Support was NOT asked: the server did not take it (#{inspect(other)})."
-          end
-
-        {:ok, Enum.join([parked, "The owner: " <> chat_sent(input["owner"]), asked], "\n")}
+        {:ok, Enum.join([parked, "The owner: " <> chat_sent(input["owner"]), asked(input)], "\n")}
       end
     )
+  end
+
+  # Through the server's message store; an older server, which does not know
+  # "send", takes the old support_request.
+  defp asked(input) do
+    case Workflow.Messages.send("support", "manager", about(input) <> input["support"]) do
+      {:ok, %{"id" => id} = sent} ->
+        "Support was asked, as message #{id} on thread #{sent["thread"]}. Its answer comes " <>
+          "to you as a message."
+
+      {:error, %{"reason" => "unknown event" <> _}} ->
+        requested(input)
+
+      other ->
+        "Support was NOT asked: the server did not take it (#{inspect(other)})."
+    end
+  end
+
+  defp about(%{"id" => "" <> id, "kind" => "" <> kind}), do: "About #{kind} #{id}.\n\n"
+  defp about(_input), do: ""
+
+  defp requested(input) do
+    case Workflow.Server.call(
+           "support_request",
+           input |> Map.take(["id", "kind"]) |> Map.put("text", input["support"])
+         ) do
+      {:ok, %{"id" => id}} -> "Support was asked, as request #{id}."
+      {:ok, _made} -> "Support was asked."
+      other -> "Support was NOT asked: the server did not take it (#{inspect(other)})."
+    end
   end
 
   # A tool given an id that is not a plain name refuses it before anything is done.
@@ -816,7 +865,9 @@ defmodule Workflow.Manager do
     )
   end
 
-  defp ledger_call(event, input) do
+  @doc "One write to the server's ledger (`add_ledger_row`, `close_ledger_row`), answered in words."
+  @spec ledger_call(String.t(), map()) :: String.t()
+  def ledger_call(event, input) do
     call = Application.get_env(:workflow, :manager_ledger, &Workflow.Server.call/2)
 
     case call.(event, input) do
@@ -909,6 +960,28 @@ defmodule Workflow.Manager do
   end
 
   defp chat_sent(_none), do: "Not delivered: there was no text, so nothing was sent."
+
+  # A message through the server's store, to any address it knows.
+  defp send_message do
+    Alloy.Tool.inline(
+      name: "send_message",
+      description:
+        "Send a message through the server: `to` is manager, product, chat, work:<id>, or " <>
+          "support (Code My Spec support); `reply_to` is the id of the message you answer.",
+      input_schema: %{
+        type: "object",
+        properties: %{
+          to: %{type: "string"},
+          text: %{type: "string"},
+          reply_to: %{type: "string"}
+        },
+        required: ["to", "text"]
+      },
+      execute: fn input, _context ->
+        {:ok, Workflow.Messages.sent(input["to"], "manager", input["text"], input["reply_to"])}
+      end
+    )
+  end
 
   # Says something to a running work, as POST /work/say does.
   defp told(manager) do

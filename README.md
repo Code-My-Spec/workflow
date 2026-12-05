@@ -126,14 +126,33 @@ per flaky test, red sends the work back to its coder with the failing tests.
 A journey's `approve` waits on an event named `approve` the same way. After it
 pushes the main copy, the loop pushes `pushed` `{branch, commit}`.
 
+## Messages between projects
+
+The server keeps a message store. The loop joins with `"messages": true`,
+sends with the call `send` `{to, from, text, reply_to}`, and is pushed each
+message to it as `message` `{id, thread, from, from_project,
+from_project_name, to, text, reply_to, sent_at}`, which it acknowledges with
+`read` `{id}` once handled; one pushed again is acknowledged and not acted on
+twice. A message to `manager` is told the manager, and one to `work:<id>`
+reaches that work's next turn, each with the server's stamp of who sent it on
+a line above the text. The manager's `tap_out` asks Code My Spec support this
+way (an older server without `send` takes the old `support_request`), and
+support's answer comes back as a message.
+
+On Code My Spec's own loop, a message to `support` is answered by
+`Workflow.Support`: one kept conversation per asking project, run read-only in
+the manager's repository, replying with `send_message`, keeping case notes on
+the ledger and filing Code My Spec bugs as issues.
+
 ## MCP endpoints
 
 - `POST /mcp` is the chat's endpoint: it offers only `say` and `inbox`, and
   refuses any other tool as unknown.
 - `POST /mcp/manager` is for whoever acts as the manager: it offers the
   manager's tools (`hand_in`, `decide`, `look`, `tell`, `stop`, `pause`,
-  `resume`, `start_task`, `tap_out`, the ledger's two, and `message_chat`,
-  which sends the person's chat a message over the server line) plus `say`
+  `resume`, `start_task`, `tap_out`, the ledger's two, `message_chat`,
+  which sends the person's chat a message over the server line, and
+  `send_message`, which sends through the server's message store) plus `say`
   and `inbox`. The service-run manager's own turns have no `hand_in` or
   `decide`: it passes requests on with `forward_request`, files faults with
   `file_issue`, and reads, writes and runs in a work's copy with `read`,

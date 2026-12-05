@@ -19,11 +19,13 @@ defmodule Workflow.Server do
   loop calls `"hand_in"` and `"claim"`, the server pushes `"work"` for a record
   it made, and at its first join the loop calls `"claimed"` to run its works on.
 
-  The join carries `harness_id` when `CMS_HARNESS_ID` is set. On Code My Spec's
-  own loop the server pushes `"start_support"` (`project_id`, `thread_id`,
-  `question`, `resume`): a support session answers it and the loop pushes
-  `"support_session"` (`thread_id`, `resume`). Support's answer comes to the
-  asking loop as `"wake"` (`text`), told the manager as a say is.
+  The join carries `harness_id` when `CMS_HARNESS_ID` is set, and `"messages"`
+  true: the loop takes the server's message store. The server pushes
+  `"message"` (`id`, `thread`, `from`, `from_project`, `from_project_name`,
+  `to`, `text`, `reply_to`, `sent_at`), handled and acknowledged by
+  `Workflow.Messages.received/1`; the loop sends with the call `"send"`
+  (`Workflow.Messages.send/4`). An older server's `"wake"` (`text`) is told the
+  manager as a say is.
 
   Started only when `config.json` has a `"server"` object:
   `{"url": "wss://host/socket/websocket", "project_id": "..."}`, and optionally
@@ -115,13 +117,14 @@ defmodule Workflow.Server do
   end
 
   @impl Slipstream
-  def handle_connect(socket), do: {:ok, join(socket, socket.assigns.topic, harness())}
+  def handle_connect(socket), do: {:ok, join(socket, socket.assigns.topic, joining())}
 
-  # The harness this loop runs on, as `CMS_HARNESS_ID` names it: none when unset.
-  defp harness do
+  # The harness this loop runs on, as `CMS_HARNESS_ID` names it (none when
+  # unset), and that it takes the server's messages.
+  defp joining do
     case System.get_env("CMS_HARNESS_ID") do
-      "" <> id when id != "" -> %{"harness_id" => id}
-      _none -> %{}
+      "" <> id when id != "" -> %{"harness_id" => id, "messages" => true}
+      _none -> %{"messages" => true}
     end
   end
 
@@ -158,22 +161,14 @@ defmodule Workflow.Server do
     {:ok, socket}
   end
 
-  # A manager's question to support (on Code My Spec's own loop): a support
-  # session answers it (`Workflow.Agents.support/1`), and once it has a resume
-  # handle the server is told it. Not a work: no copy, works file or slot.
-  def handle_message(_topic, "start_support", %{"thread_id" => "" <> thread} = ask, socket) do
-    me = self()
-    Logger.info("[Workflow.Server] start_support #{thread}")
-
-    Workflow.Project.task(fn ->
-      with "" <> resume <- Workflow.Agents.support(ask),
-           do: send(me, {:support_session, %{"thread_id" => thread, "resume" => resume}})
-    end)
-
+  # One from the server's message store; its handling may run an agent's turn.
+  def handle_message(_topic, "message", %{"id" => id} = message, socket) do
+    Logger.info("[Workflow.Server] message #{id} to #{message["to"]}")
+    Workflow.Project.task(fn -> Workflow.Messages.received(message) end)
     {:ok, socket}
   end
 
-  # Support's answer, told the manager as a say is.
+  # Support's answer from an older server, told the manager as a say is.
   def handle_message(_topic, "wake", %{"text" => "" <> text} = wake, socket) do
     Logger.info("[Workflow.Server] wake from #{wake["from"]} on #{wake["thread_id"]}")
     Workflow.Project.task(fn -> answer(%{"ref" => wake["thread_id"], "text" => text}) end)
@@ -205,15 +200,6 @@ defmodule Workflow.Server do
       {nil, _calls} ->
         {:ok, socket}
 
-      {{:support_session, thread}, calls} ->
-        with {:error, why} <- reply,
-             do:
-               Logger.warning(
-                 "[Workflow.Server] support_session #{thread} refused: #{inspect(why)}"
-               )
-
-        {:ok, assign(socket, :calls, calls)}
-
       {from, calls} ->
         GenServer.reply(from, reply)
         {:ok, assign(socket, :calls, calls)}
@@ -225,19 +211,6 @@ defmodule Workflow.Server do
     Logger.info("[Workflow.Server] said #{payload["ref"]}")
     push(socket, socket.assigns.topic, event, payload)
     {:noreply, assign(socket, :last_push, event)}
-  end
-
-  # Its reply is only logged when an error (`handle_reply/3`); the session goes on.
-  def handle_info({:support_session, %{"thread_id" => thread} = session}, socket) do
-    case push(socket, socket.assigns.topic, "support_session", session) do
-      {:ok, ref} ->
-        calls = Map.put(socket.assigns[:calls] || %{}, ref, {:support_session, thread})
-        {:noreply, assign(socket, calls: calls, last_push: "support_session")}
-
-      {:error, why} ->
-        Logger.warning("[Workflow.Server] support_session #{thread} not sent: #{inspect(why)}")
-        {:noreply, socket}
-    end
   end
 
   def handle_info({:push, event, payload}, socket) do

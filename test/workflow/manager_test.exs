@@ -99,6 +99,7 @@ defmodule Workflow.ManagerTest do
              "pause",
              "read",
              "resume",
+             "send_message",
              "start_task",
              "stop",
              "tap_out",

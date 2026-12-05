@@ -28,6 +28,14 @@ defmodule Workflow.Messages do
 
   The socket connect (`:connect`) and the command (`:cmd`) are the
   application's to replace, so tests touch no real socket and no real codex.
+
+  The server also keeps a message store of its own, between projects' parties.
+  An address there is "manager", "product", "chat" or "work:<id>" of the
+  sender's own project, "support" for Code My Spec support, and, from support,
+  "project:<id>/manager" or "project:<id>/chat". `send/4` sends one; the server
+  pushes each one to this loop as `"message"`, handled by `received/1`: to
+  support, to the manager, or to a work, each with the server's stamp of who
+  sent it on a line of its own above the text.
   """
 
   require Logger
@@ -51,6 +59,113 @@ defmodule Workflow.Messages do
     catch
       kind, reason ->
         {:error, "Kept in #{to}'s inbox, but delivery failed: #{inspect({kind, reason})}"}
+    end
+  end
+
+  @doc """
+  Sends `text` through the server's message store, from `from` to the address
+  `to`, answering the message `reply_to` when given: `{:ok, %{"id", "thread"}}`,
+  or `{:error, why}`, with `%{"reason" => words}` when the server refused it.
+  """
+  @spec send(String.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def send(to, from, text, reply_to \\ nil) do
+    message = %{"to" => to, "from" => from, "text" => text}
+    message = if reply_to, do: Map.put(message, "reply_to", reply_to), else: message
+    Workflow.Server.call("send", message)
+  end
+
+  @doc "`send/4`, answered in words, for an agent's tool."
+  @spec sent(term(), String.t(), term(), String.t() | nil) :: String.t()
+  def sent("" <> to, from, "" <> text, reply_to) when to != "" and text != "" do
+    case send(to, from, text, reply_to) do
+      {:ok, %{"id" => id} = sent} ->
+        "Sent to #{to}, as message #{id} on thread #{sent["thread"]}."
+
+      {:error, :no_server} ->
+        "Not sent: there is no server configured, so nothing was sent."
+
+      {:error, %{"reason" => why}} ->
+        "Not sent: the server refused it: #{why}"
+
+      other ->
+        "Not sent: #{inspect(other)}"
+    end
+  end
+
+  def sent(_to, _from, _text, _reply_to), do: "Not sent: it needs both `to` and `text`."
+
+  @doc """
+  Handles one message the server pushed, by its `"to"`, then acknowledges it
+  with `"read"`. The server pushes again, at the next join, any it was not told
+  was read, so one already handled is acknowledged and not acted on again.
+  """
+  @spec received(map()) :: :ok
+  def received(%{"id" => id} = message) do
+    id = to_string(id)
+
+    # A repeat pushed while the first is still being handled waits for it.
+    :global.trans({{__MODULE__, handled_path(), id}, self()}, fn ->
+      if id not in handled() do
+        route(message)
+        File.mkdir_p!(Path.dirname(handled_path()))
+        File.write!(handled_path(), id <> "\n", [:append])
+      end
+
+      acknowledge(id)
+    end)
+  end
+
+  defp route(%{"to" => "support"} = message), do: Workflow.Support.answer(message)
+
+  defp route(%{"to" => "manager"} = message) do
+    if Workflow.Manager.tell(stamped(message)) == nil,
+      do: Logger.warning("[Workflow.Messages] #{message["id"]}: no manager to tell")
+  end
+
+  defp route(%{"to" => "work:" <> id} = message) do
+    repo = (Workflow.Manager.configured() || %{})["repo"]
+
+    with nil <- Workflow.Checkout.refused(id),
+         true <- is_binary(repo),
+         :ok <- Workflow.Checkout.say_to(Workflow.Checkout.root(repo, id), id, stamped(message)) do
+      :ok
+    else
+      _none -> Logger.warning("[Workflow.Messages] #{message["id"]}: no work #{id} to tell")
+    end
+  end
+
+  defp route(message),
+    do:
+      Logger.warning(
+        "[Workflow.Messages] #{message["id"]}: nobody here takes #{inspect(message["to"])}"
+      )
+
+  @doc """
+  A message as its receiver sees it: the server's stamp (id, sender, project,
+  thread) on a line of its own, then the text. Only the stamp says who sent it.
+  """
+  @spec stamped(map()) :: String.t()
+  def stamped(%{"id" => id} = message) do
+    "[Message #{id} from #{message["from"]} of #{message["from_project_name"]}, thread " <>
+      "#{message["thread"]}; reply with send_message reply_to #{id}]\n\n#{message["text"]}"
+  end
+
+  defp acknowledge(id) do
+    with {:error, why} <- Workflow.Server.call("read", %{"id" => id}),
+         do: Logger.warning("[Workflow.Messages] #{id} not acknowledged: #{inspect(why)}")
+
+    :ok
+  end
+
+  # The ids of the server's messages already handled, beside the works directory.
+  defp handled_path,
+    do: Path.join(Path.dirname(Workflow.Run.works_dir()), "messages-handled")
+
+  defp handled do
+    case File.read(handled_path()) do
+      {:ok, body} -> String.split(body, "\n", trim: true)
+      {:error, _none} -> []
     end
   end
 
