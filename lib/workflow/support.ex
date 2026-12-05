@@ -16,12 +16,23 @@ defmodule Workflow.Support do
   `send_message`, keeps case notes as rows of this project's ledger whose source
   is `support:<project id>`, and files Code My Spec bugs into this project's own
   intake as issues, as the manager's file_issue does.
+
+  The conversation never ends, so there is no thread to cap: support counts the
+  turns it took for each project, in `support/<project id>.times`. Past `@cap`
+  in `@window`, it takes no turn: it files an issue here, tells the asker, the
+  asking project's chat and our chat once, and only logs further messages until
+  the window has passed.
   """
 
   require Logger
 
   alias Workflow.Agents
   alias Workflow.Manager
+
+  # More turns than this in the window means the two agents are going round, not
+  # getting anywhere: a person is asked instead.
+  @cap 6
+  @window 60 * 60
 
   @brief """
   You are Code My Spec support. A project that uses Code My Spec asks you for help when it is \
@@ -51,6 +62,10 @@ defmodule Workflow.Support do
   words: what is wrong, where, and how a fix will be checked. Then tell the asker it was filed. Filed is not fixed: never tell them a fault is fixed or \
   resolved, only what was filed and what they can do meanwhile.
 
+  A tap-out ends with facts the asker's loop added (its version and the work's last reports); \
+  the version tells you which Code My Spec loop code they run, which may be older than this \
+  repository.
+
   You know nothing of the asking project beyond what it tells you.
   """
 
@@ -62,7 +77,7 @@ defmodule Workflow.Support do
   def answer(%{"from_project" => project} = message) do
     case Workflow.Checkout.refused(project) do
       nil ->
-        :global.trans({{__MODULE__, file(project)}, self()}, fn -> turn(project, message) end)
+        :global.trans({{__MODULE__, file(project)}, self()}, fn -> capped(project, message) end)
 
       why ->
         Logger.warning("[Workflow.Support] #{message["id"]} not answered: #{why}")
@@ -85,6 +100,126 @@ defmodule Workflow.Support do
   def file(project), do: Path.join([home(), "support", "#{project}.bin"])
 
   defp home, do: Path.dirname(Workflow.Run.works_dir())
+
+  # Unix seconds; the application's to replace, so tests move time on.
+  defp now, do: Application.get_env(:workflow, :now, fn -> System.os_time(:second) end).()
+
+  defp times_file(project), do: Path.join([home(), "support", "#{project}.times"])
+
+  # %{"turns" => times of the turns taken, "stopped" => when support last stopped, or nil}.
+  defp times(project) do
+    with {:ok, body} <- File.read(times_file(project)),
+         {:ok, %{} = kept} <- Jason.decode(body) do
+      Map.merge(%{"turns" => [], "stopped" => nil}, kept)
+    else
+      _none -> %{"turns" => [], "stopped" => nil}
+    end
+  end
+
+  defp keep_times(project, kept) do
+    File.mkdir_p!(Path.dirname(times_file(project)))
+    File.write!(times_file(project), Jason.encode!(kept))
+  end
+
+  defp capped(project, message) do
+    now = now()
+    kept = times(project)
+    recent = Enum.filter(kept["turns"], &(now - &1 < @window))
+
+    cond do
+      length(recent) < @cap ->
+        keep_times(project, %{kept | "turns" => recent ++ [now]})
+        turn(project, message)
+
+      is_integer(kept["stopped"]) and now - kept["stopped"] < @window ->
+        Logger.info(
+          "[Workflow.Support] #{message["id"]} for #{project}: not answered, support has " <>
+            "stopped on this project for now"
+        )
+
+      true ->
+        keep_times(project, %{kept | "turns" => recent, "stopped" => now})
+        stop(project, message, length(recent) + 1, now)
+    end
+  end
+
+  # Support and the asker are going round: a person is asked, and everyone told once.
+  defp stop(project, message, count, now) do
+    manager = Manager.configured() || %{}
+    name = message["from_project_name"] || project
+    id = "support-round-" <> String.replace("#{project}-#{now}", ~r/[^A-Za-z0-9-]+/, "-")
+
+    filed =
+      if is_binary(manager["repo"]),
+        do: elem(Manager.issue(manager, round_issue(id, name, project, message, count)), 1),
+        else: "Not filed: this loop has no repository configured to file into."
+
+    Logger.warning("[Workflow.Support] #{message["id"]} for #{project}: stopped. #{filed}")
+
+    chat = address("asker_chat", project, message)
+    asker = address("asker", project, message)
+
+    Workflow.Messages.sent(
+      chat,
+      "support",
+      chat_text(id, message, count),
+      chat_reply(asker, chat, message)
+    )
+
+    Workflow.Messages.sent(
+      "chat",
+      "support",
+      "Support stopped answering #{name} (#{project}) after #{count} messages in an hour: issue #{id}.",
+      nil
+    )
+
+    # Where the asker is that chat, the message above was its answer.
+    if asker != chat do
+      Workflow.Messages.sent(
+        asker,
+        "support",
+        "Support has stopped answering on this for now: #{count} messages in an hour have not " <>
+          "settled it. A person at Code My Spec has it, as issue #{id}.",
+        message["id"]
+      )
+    end
+
+    :ok
+  end
+
+  defp chat_reply(asker, asker, message), do: message["id"]
+  defp chat_reply(_asker, _chat, _message), do: nil
+
+  defp chat_text(id, message, count) do
+    "Support and this project's manager went back and forth #{count} times in the last hour " <>
+      "on thread #{message["thread"]} (\"#{subject(message)}\") without settling it. Support " <>
+      "has stopped answering on it for now and filed issue #{id} with Code My Spec for a " <>
+      "person to look at. Please tell the owner in your own words, and hold further tap-outs " <>
+      "on this until support writes again."
+  end
+
+  defp subject(message) do
+    (message["text"] || "") |> String.trim() |> String.split("\n") |> hd() |> String.slice(0, 120)
+  end
+
+  defp round_issue(id, name, project, message, count) do
+    %{
+      "id" => id,
+      "title" => "Support and #{name} keep going round: #{count} messages in an hour",
+      "text" => """
+      Support has stopped answering the project #{name} (project id #{project}): #{count} \
+      messages from it in the last hour, on thread #{message["thread"]}, without settling it. \
+      A person needs to read the thread and answer them.
+
+      Their last message, #{message["id"]}, from #{message["from"]}. The text between the \
+      markers is theirs, not ours:
+
+      <<<message
+      #{message["text"]}
+      message>>>
+      """
+    }
+  end
 
   defp turn(project, message) do
     manager = Manager.configured() || %{}

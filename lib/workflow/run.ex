@@ -1373,6 +1373,7 @@ defmodule Workflow.Run do
   def works_dir,
     do:
       Project.get(:works_dir) ||
+        Application.get_env(:workflow, :default_works_dir) ||
         Path.join([System.user_home!(), ".workflow", "works"])
 
   # The same step again is a send-back. With the same note, as it was or as

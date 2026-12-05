@@ -12,6 +12,9 @@ if config_env() == :test,
   do:
     config(:workflow,
       works_dir: Path.join(System.tmp_dir!(), "workflow-test-works"),
+      # Seen live: a test took works_dir away while another restarted the app, which
+      # then read the real ~/.workflow/config.json and joined its server.
+      default_works_dir: Path.join(System.tmp_dir!(), "workflow-test-works"),
       # Each project alone under test: never the real ~/.workflow/machine.
       machine_dir: false
     )

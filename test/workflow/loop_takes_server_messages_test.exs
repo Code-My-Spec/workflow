@@ -11,7 +11,7 @@ defmodule Workflow.LoopTakesServerMessagesTest do
 
   setup %{tmp_dir: dir} do
     Workflow.Tellings.quiet()
-    keys = [:manager, :works_dir, :alloy_run, :manager_run, :manager_ledger]
+    keys = [:manager, :works_dir, :alloy_run, :manager_run, :manager_ledger, :now]
     was = for key <- keys, do: {key, Application.fetch_env(:workflow, key)}
     harness = System.get_env("CMS_HARNESS_ID")
     repo = Path.join(dir, "repo")
@@ -65,6 +65,7 @@ defmodule Workflow.LoopTakesServerMessagesTest do
   end
 
   defp answered("send", _payload), do: {:ok, %{"id" => "m9", "thread" => "t9"}}
+  defp answered("hand_in", %{"id" => id}), do: {:ok, %{"work" => %{"id" => id}}}
   defp answered(_event, _payload), do: {:ok, %{}}
 
   # Support's turns: each is told to the test, and `act` may call its tools.
@@ -360,6 +361,74 @@ defmodule Workflow.LoopTakesServerMessagesTest do
              tools["bash"].execute.(%{"command" => "cat #{state}"}, %{})
   end
 
+  defp at(seconds), do: Application.put_env(:workflow, :now, fn -> seconds end)
+
+  test "past six turns in an hour support takes no turn, files one issue and tells everyone once" do
+    server_line()
+    ledger([])
+    support_run()
+
+    for n <- 1..6 do
+      at(1_000 + n * 60)
+      Messages.received(message("m#{n}", "x1", "Still refused."))
+      assert_received {:support, _prompt, _opts}
+    end
+
+    at(1_500)
+
+    log =
+      capture_log(fn ->
+        Messages.received(message("m7", "x1", "Refused again.\nHere is the log."))
+      end)
+
+    refute_received {:support, _prompt, _opts}
+    assert log =~ "m7 for x1: stopped"
+    assert_received {:called, "read", %{"id" => "m7"}}
+
+    assert_received {:called, "hand_in",
+                     %{
+                       "kind" => "issue",
+                       "id" => "support-round-x1-1500" = issue,
+                       "subject" => filed
+                     }}
+
+    assert filed["title"] == "Support and Shop x1 keep going round: 7 messages in an hour"
+    assert filed["text"] =~ "project id x1"
+    assert filed["text"] =~ "thread t-x1"
+
+    assert filed["text"] =~
+             "is theirs, not ours:\n\n<<<message\nRefused again.\nHere is the log.\nmessage>>>"
+
+    assert_received {:called, "send", %{"to" => "project:x1/chat", "from" => "support"} = chat}
+    assert chat["text"] =~ "went back and forth 7 times in the last hour on thread t-x1"
+    assert chat["text"] =~ "(\"Refused again.\")"
+    assert chat["text"] =~ "filed issue #{issue}"
+    assert chat["text"] =~ "hold further tap-outs"
+
+    assert_received {:called, "send", %{"to" => "chat", "text" => ours}}
+    assert ours =~ "Shop x1 (x1)" and ours =~ issue
+
+    assert_received {:called, "send",
+                     %{"to" => "project:x1/manager", "reply_to" => "m7", "text" => asker}}
+
+    assert asker =~ "stopped answering on this for now"
+
+    # The eighth in the same hour is acknowledged and logged, nothing more.
+    at(1_600)
+    log = capture_log([level: :info], fn -> Messages.received(message("m8", "x1", "Hello?")) end)
+    assert log =~ "m8 for x1: not answered"
+    assert_received {:called, "read", %{"id" => "m8"}}
+    refute_received {:support, _prompt, _opts}
+    refute_received {:called, "hand_in", _}
+    refute_received {:called, "send", _}
+
+    # Once the hour is past, support answers again.
+    at(1_000 + 6 * 60 + 3_600)
+    Messages.received(message("m9", "x1", "New problem."))
+    assert_received {:support, prompt, _opts}
+    assert prompt =~ "New problem."
+  end
+
   test "tap_out asks support through the message store" do
     server_line()
     tools = Map.new(Workflow.Manager.own_tools(Workflow.Manager.configured()), &{&1.name, &1})
@@ -369,10 +438,58 @@ defmodule Workflow.LoopTakesServerMessagesTest do
 
     assert said =~ "Support was asked, as message m9 on thread t9."
 
-    assert_received {:called, "send",
-                     %{"to" => "support", "from" => "manager", "text" => "rebase fails"}}
+    assert_received {:called, "send", %{"to" => "support", "from" => "manager", "text" => text}}
+
+    assert "rebase fails\n\n--- Added by the loop, not written by the manager ---\n" <> facts =
+             text
+
+    assert facts == "Loop version: #{Application.spec(:workflow, :vsn)}\n"
 
     refute_received {:called, "support_request", _}
+  end
+
+  test "a tap_out naming a work carries the loop's version and the work's last step reports",
+       %{repo: repo} do
+    server_line()
+
+    for args <- [
+          ~w(init -q -b main),
+          ~w(-c user.email=t@e -c user.name=T commit -q --allow-empty -m i)
+        ],
+        do: {_out, 0} = System.cmd("git", args, cd: repo)
+
+    long = String.duplicate("x", 1_000)
+
+    Workflow.Checkout.update(repo, "i1", fn _none ->
+      %{
+        "tree1" => %{
+          "by" => %{"step" => "check", "at" => "2026-12-05T09:00:00Z"},
+          "fix" => %{"status" => "done", "note" => "Wrote the fix."}
+        },
+        "tree2" => %{
+          "by" => %{"step" => "review", "at" => "2026-12-05T10:00:00Z"},
+          "check" => %{"status" => "failed", "note" => "mix test: 2 failures"},
+          "review" => %{"status" => "sent back", "note" => long, "gaps" => ["no test for b"]}
+        }
+      }
+    end)
+
+    tools = Map.new(Workflow.Manager.own_tools(Workflow.Manager.configured()), &{&1.name, &1})
+
+    tools["tap_out"].execute.(
+      %{"id" => "i1", "kind" => "issue", "owner" => "Stuck.", "support" => "rebase fails"},
+      %{}
+    )
+
+    assert_received {:called, "send", %{"to" => "support", "text" => text}}
+    assert "About issue i1.\n\nrebase fails\n\n--- Added by the loop" <> _ = text
+    assert text =~ "Loop version: #{Application.spec(:workflow, :vsn)}"
+
+    assert text =~
+             "- review: sent back. #{String.duplicate("x", 300)}\n  gaps: no test for b\n" <>
+               "- check: failed. mix test: 2 failures\n- fix: done. Wrote the fix.\n"
+
+    refute text =~ String.duplicate("x", 301)
   end
 
   test "tap_out falls back to support_request on a server that does not know send" do
@@ -388,8 +505,11 @@ defmodule Workflow.LoopTakesServerMessagesTest do
              tools["tap_out"].execute.(%{"owner" => "Stuck.", "support" => "rebase fails"}, %{})
 
     assert said =~ "Support was asked, as request r1."
-    assert_received {:called, "send", _}
-    assert_received {:called, "support_request", %{"text" => "rebase fails"}}
+    assert_received {:called, "send", %{"text" => sent}}
+    assert_received {:called, "support_request", %{"text" => requested}}
+    assert requested == sent
+    assert requested =~ "rebase fails\n\n--- Added by the loop"
+    assert requested =~ "Loop version: #{Application.spec(:workflow, :vsn)}"
   end
 
   test "the manager's send_message sends through the store" do

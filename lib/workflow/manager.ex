@@ -776,9 +776,42 @@ defmodule Workflow.Manager do
             _no_work -> "No work was named, so none was parked."
           end
 
+        input = Map.put(input, "support", input["support"] <> loop_facts(manager, input))
         {:ok, Enum.join([parked, "The owner: " <> chat_sent(input["owner"]), asked(input)], "\n")}
       end
     )
+  end
+
+  @reports 5
+  @report_note 300
+
+  # Support cannot see the asker's loop: its version, and the work's own record,
+  # below the manager's words and set apart from them. Never the project's files.
+  defp loop_facts(manager, input) do
+    version = "Loop version: #{Application.spec(:workflow, :vsn)}\n"
+
+    reports =
+      case input do
+        %{"id" => "" <> id, "kind" => "" <> kind} ->
+          "\n#{kind} #{id}, its last step reports as the loop holds them:\n" <>
+            reported(Checkout.reports(manager["repo"], id, @reports))
+
+        _no_work ->
+          ""
+      end
+
+    "\n\n--- Added by the loop, not written by the manager ---\n" <> version <> reports
+  end
+
+  defp reported([]), do: "(none kept)\n"
+
+  defp reported(reports) do
+    Enum.map_join(reports, "", fn {step, result} ->
+      note = result["note"] |> to_string() |> String.slice(0, @report_note)
+      gaps = List.wrap(result["gaps"])
+      gaps = if gaps == [], do: "", else: "\n  gaps: " <> Enum.map_join(gaps, "; ", &to_string/1)
+      "- #{step}: #{result["status"]}. #{note}#{gaps}\n"
+    end)
   end
 
   # Through the server's message store; an older server, which does not know

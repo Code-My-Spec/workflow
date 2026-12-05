@@ -766,6 +766,32 @@ defmodule Workflow.Checkout do
     %{note: note, gaps: List.wrap(get_in(last, ["review", "gaps"])), landed: landed}
   end
 
+  @doc """
+  The last `n` step results kept for work `id` beside `dir` (its checkout, or
+  the repository it was cut from), newest tree first and, in each tree, the step
+  that decided it first: `{step, result}`. None outside a git checkout.
+  """
+  @spec reports(String.t(), String.t(), pos_integer()) :: [{String.t(), map()}]
+  def reports(dir, id, n) do
+    if is_binary(dir) and File.dir?(dir) and match?({:ok, _}, git(dir, ~w(rev-parse --git-dir))) do
+      dir
+      |> results(id)
+      |> Map.values()
+      |> Enum.filter(&(is_map(&1) and Enum.all?(Map.values(&1), fn r -> is_map(r) end)))
+      |> Enum.sort_by(&(get_in(&1, ["by", "at"]) || ""), :desc)
+      |> Enum.flat_map(fn tree ->
+        by = get_in(tree, ["by", "step"])
+
+        tree
+        |> Enum.filter(fn {_step, result} -> Map.has_key?(result, "status") end)
+        |> Enum.sort_by(fn {step, _result} -> step != by end)
+      end)
+      |> Enum.take(n)
+    else
+      []
+    end
+  end
+
   @doc "The output of `git diff --stat <main>...HEAD` for the checkout."
   @spec diff_stat(String.t(), String.t()) :: String.t()
   def diff_stat(root, main) do
