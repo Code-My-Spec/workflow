@@ -1405,12 +1405,7 @@ defmodule Workflow.Run do
   defp agents_run(step, work),
     do: Application.get_env(:workflow, :agents_run, &Agents.run/2).(step, work)
 
-  defp written(%{"root" => root, "id" => id}) do
-    with %{head: head, results: results} <- Checkout.snapshot(root, id),
-         [_ | _] = written <- get_in(results, [head, "promote", "written"]) do
-      written
-    else
-      _none -> []
-    end
-  end
+  # Seen live: an interview's checkout was gone by the time it landed, the
+  # snapshot of it failed, and nothing it wrote was queued. Read from the repo.
+  defp written(%{"id" => id} = work), do: Checkout.written(work["repo"] || work["root"], id)
 end

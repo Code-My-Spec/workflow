@@ -705,6 +705,22 @@ defmodule Workflow.Checkout do
   def kept(root, id), do: root |> results(id) |> Map.get("work", %{})
 
   @doc """
+  The story and journey files work `id` promoted, read from the results kept
+  for repository or checkout `dir`: they outlive the work's checkout.
+  """
+  @spec written(Path.t(), String.t()) :: [String.t()]
+  def written(dir, id) do
+    dir
+    |> results(id)
+    |> Map.values()
+    |> Enum.flat_map(fn
+      %{"promote" => %{"written" => [_ | _] = written}} -> written
+      _other -> []
+    end)
+    |> Enum.uniq()
+  end
+
+  @doc """
   What a work that ended done left, read from its results beside `dir` (its
   checkout, or the repository it was cut from): the last decision note, the
   reviewer's where there is one, and the commit it landed as with git's
