@@ -363,6 +363,37 @@ defmodule Workflow.LoopTakesServerMessagesTest do
 
   defp at(seconds), do: Application.put_env(:workflow, :now, fn -> seconds end)
 
+  test "the manager's support setting changes how many turns in how many minutes" do
+    server_line()
+    ledger([])
+    support_run()
+    manager = Application.get_env(:workflow, :manager)
+    on_exit(fn -> Application.put_env(:workflow, :manager, manager) end)
+
+    Application.put_env(
+      :workflow,
+      :manager,
+      Map.put(manager, "support", %{"turns" => 2, "minutes" => 10})
+    )
+
+    for n <- 1..2 do
+      at(1_000 + n)
+      Messages.received(message("c#{n}", "x1", "Still refused."))
+      assert_received {:support, _prompt, _opts}
+    end
+
+    at(1_100)
+    capture_log(fn -> Messages.received(message("c3", "x1", "Again.")) end)
+    refute_received {:support, _prompt, _opts}
+
+    assert_received {:called, "hand_in", %{"subject" => %{"title" => title}}}
+    assert title == "Support and Shop x1 keep going round: 3 messages in 10 minutes"
+
+    at(1_000 + 2 + 601)
+    Messages.received(message("c4", "x1", "Later."))
+    assert_received {:support, _prompt, _opts}
+  end
+
   test "past six turns in an hour support takes no turn, files one issue and tells everyone once" do
     server_line()
     ledger([])

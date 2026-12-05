@@ -18,8 +18,9 @@ defmodule Workflow.Support do
   intake as issues, as the manager's file_issue does.
 
   The conversation never ends, so there is no thread to cap: support counts the
-  turns it took for each project, in `support/<project id>.times`. Past `@cap`
-  in `@window`, it takes no turn: it files an issue here, tells the asker, the
+  turns it took for each project, in `support/<project id>.times`. Past its cap
+  of turns in its window (six in an hour, unless the manager's `"support"`
+  setting says otherwise: `{"turns": 6, "minutes": 60}`), it takes no turn: it files an issue here, tells the asker, the
   asking project's chat and our chat once, and only logs further messages until
   the window has passed.
   """
@@ -31,8 +32,28 @@ defmodule Workflow.Support do
 
   # More turns than this in the window means the two agents are going round, not
   # getting anywhere: a person is asked instead.
-  @cap 6
-  @window 60 * 60
+  @turns 6
+  @minutes 60
+
+  defp setting(key, default) do
+    case (Manager.configured() || %{})["support"] do
+      %{^key => set} when is_integer(set) and set > 0 -> set
+      _unset -> default
+    end
+  end
+
+  defp cap, do: setting("turns", @turns)
+  defp minutes, do: setting("minutes", @minutes)
+  defp window, do: minutes() * 60
+
+  defp recently, do: String.replace_prefix(span(), "an ", "")
+
+  defp span do
+    case minutes() do
+      60 -> "an hour"
+      minutes -> "#{minutes} minutes"
+    end
+  end
 
   @brief """
   You are Code My Spec support. A project that uses Code My Spec asks you for help when it is \
@@ -124,14 +145,14 @@ defmodule Workflow.Support do
   defp capped(project, message) do
     now = now()
     kept = times(project)
-    recent = Enum.filter(kept["turns"], &(now - &1 < @window))
+    recent = Enum.filter(kept["turns"], &(now - &1 < window()))
 
     cond do
-      length(recent) < @cap ->
+      length(recent) < cap() ->
         keep_times(project, %{kept | "turns" => recent ++ [now]})
         turn(project, message)
 
-      is_integer(kept["stopped"]) and now - kept["stopped"] < @window ->
+      is_integer(kept["stopped"]) and now - kept["stopped"] < window() ->
         Logger.info(
           "[Workflow.Support] #{message["id"]} for #{project}: not answered, support has " <>
             "stopped on this project for now"
@@ -169,7 +190,7 @@ defmodule Workflow.Support do
     Workflow.Messages.sent(
       "chat",
       "support",
-      "Support stopped answering #{name} (#{project}) after #{count} messages in an hour: issue #{id}.",
+      "Support stopped answering #{name} (#{project}) after #{count} messages in #{span()}: issue #{id}.",
       nil
     )
 
@@ -178,7 +199,7 @@ defmodule Workflow.Support do
       Workflow.Messages.sent(
         asker,
         "support",
-        "Support has stopped answering on this for now: #{count} messages in an hour have not " <>
+        "Support has stopped answering on this for now: #{count} messages in #{span()} have not " <>
           "settled it. A person at Code My Spec has it, as issue #{id}.",
         message["id"]
       )
@@ -191,7 +212,7 @@ defmodule Workflow.Support do
   defp chat_reply(_asker, _chat, _message), do: nil
 
   defp chat_text(id, message, count) do
-    "Support and this project's manager went back and forth #{count} times in the last hour " <>
+    "Support and this project's manager went back and forth #{count} times in the last #{recently()} " <>
       "on thread #{message["thread"]} (\"#{subject(message)}\") without settling it. Support " <>
       "has stopped answering on it for now and filed issue #{id} with Code My Spec for a " <>
       "person to look at. Please tell the owner in your own words, and hold further tap-outs " <>
@@ -205,10 +226,10 @@ defmodule Workflow.Support do
   defp round_issue(id, name, project, message, count) do
     %{
       "id" => id,
-      "title" => "Support and #{name} keep going round: #{count} messages in an hour",
+      "title" => "Support and #{name} keep going round: #{count} messages in #{span()}",
       "text" => """
       Support has stopped answering the project #{name} (project id #{project}): #{count} \
-      messages from it in the last hour, on thread #{message["thread"]}, without settling it. \
+      messages from it in the last #{recently()}, on thread #{message["thread"]}, without settling it. \
       A person needs to read the thread and answer them.
 
       Their last message, #{message["id"]}, from #{message["from"]}. The text between the \

@@ -14,7 +14,10 @@ defmodule Workflow.ConfigFile do
       on whatever branch it has, even when its `"repo"` names a linked worktree.
       Its `"hears_every_done"`, when true, has the loop tell it of every work
       that lands; without it the manager is told only of a work that landed with
-      gaps its reviewer left, or that landed nothing.
+      gaps its reviewer left, or that landed nothing. Its `"support"`,
+      `{"turns": 6, "minutes": 60}`, is how many turns support takes with one
+      asking project in that many minutes before it stops and a person is asked
+      (see `Workflow.Support`); each defaults as shown.
     * `"recipients"`: who messages go to and how (see `Workflow.Messages`).
     * `"instructions"`: the path of a text file, the brief given to a chat in the
       answer to MCP `initialize`. Front matter (a block between two `---` lines
