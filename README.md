@@ -144,7 +144,9 @@ On Code My Spec's own loop, a message to `support` is answered by
 manager's repository, replying with `send_message`, keeping case notes on the
 ledger and filing Code My Spec bugs as issues. A new ask starts a fresh
 conversation; the asking project's open case notes are the only memory it
-carries across threads. After ten turns on one thread (the manager's
+carries across threads. Support reads that project's earlier threads with
+`list_threads` and `read_thread` (the server's `support_threads` and
+`support_thread`). After ten turns on one thread (the manager's
 `"support": {"turns": 10}`) support stops on that thread, files an issue and
 tells the asker, its chat and ours once.
 
