@@ -1,0 +1,45 @@
+//! What every story's and journey's test starts from. The reviewer is shown
+//! every change here.
+#![allow(dead_code)]
+
+pub use axum_test::TestServer;
+pub use sqlx::PgPool;
+
+use __app__::server::{self, users};
+
+/// The app on this test's own database, seen as a browser sees it: cookies
+/// are kept from one request to the next. `db` is what `#[sqlx::test]` gives
+/// the test, already migrated.
+pub async fn browse(db: &PgPool) -> TestServer {
+    let router = server::router(db.clone()).await.expect("the app");
+    TestServer::builder().save_cookies().build(router)
+}
+
+/// The page at `path`, as HTML.
+pub async fn page(browser: &TestServer, path: &str) -> String {
+    browser.get(path).await.text()
+}
+
+/// Sends a page's form the way the page does: `action` is the address of the
+/// form's server function (`/api/<name>`), `fields` its inputs by name. The
+/// answer's text holds the words of a refusal.
+pub async fn submits(browser: &TestServer, action: &str, fields: &[(&str, &str)]) -> String {
+    browser.post(action).form(fields).await.text()
+}
+
+/// A member who has signed up through the sign-up form, and is signed in.
+pub async fn signed_up(browser: &TestServer, email: &str) {
+    let fields = [
+        ("name", "A Member"),
+        ("email", email),
+        ("password", "a-long-password"),
+    ];
+    submits(browser, "/api/sign_up", &fields).await;
+}
+
+/// A member who exists but is not signed in on this browser.
+pub async fn member(db: &PgPool, email: &str) -> users::User {
+    users::register(db, "A Member", email, "a-long-password")
+        .await
+        .expect("a member")
+}

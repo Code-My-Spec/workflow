@@ -1,0 +1,11 @@
+{application,alloy_claude_code,
+             [{modules,['Elixir.AlloyClaudeCode',
+                        'Elixir.AlloyClaudeCode.Launch',
+                        'Elixir.AlloyClaudeCode.OSProcess',
+                        'Elixir.AlloyClaudeCode.Session',
+                        'Elixir.AlloyClaudeCode.StreamJson']},
+              {optional_applications,[]},
+              {applications,[kernel,stdlib,elixir,logger,alloy,jason]},
+              {description,"An Alloy provider backed by the Claude Code CLI"},
+              {registered,[]},
+              {vsn,"0.1.0"}]}.

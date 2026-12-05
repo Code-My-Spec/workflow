@@ -1,0 +1,24 @@
+# Restores prod's newest verified backup onto one non-prod environment of
+# this app, anonymized by priv/repo/anonymize.sql. Published by the CodeMySpec
+# hosting plugin; copy it to .github/workflows/. CodeMySpec's environments
+# page dispatches it. The work is CodeMySpec's reusable restore workflow,
+# pinned to workflows-v1 (publish-workflows.yml moves it).
+name: restore
+run-name: restore ${{ inputs.environment }}
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to restore prod's newest backup into (never prod)
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+  packages: read
+jobs:
+  restore:
+    uses: Code-My-Spec/code_my_spec/.github/workflows/restore.yml@workflows-v1
+    with:
+      environment: ${{ inputs.environment }}
+    secrets: inherit
