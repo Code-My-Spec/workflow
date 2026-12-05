@@ -149,6 +149,19 @@ defmodule Workflow.AWorkThatEndsSendsALastReportTest do
     refute File.exists?(file)
   end
 
+  test "a-work-that-ends-sends-a-last-report: criterion 1 - stopping a work waiting on its owner pushes exactly one last report, stopped, at the step it waited on",
+       %{work: work, in_flight: file} do
+    Checkout.keep(work["root"], "i1", work)
+    Checkout.stop(work["root"], "i1", "fix", "waiting on its owner: sent back 8 times")
+    refute File.exists?(file)
+    flush()
+
+    capture_log(fn -> Workflow.Run.cancel(Map.delete(work, "root")) end)
+
+    assert [report] = last_reports()
+    assert %{"status" => "stopped", "work_status" => "stopped", "step" => "fix"} = report
+  end
+
   test "a-work-that-ends-sends-a-last-report: criterion 2 - releasing a work waiting at ci pushes exactly one last report, released, at ci, before its file is removed",
        %{main: main, work: work, in_flight: file} do
     at_ci(work, main, file)

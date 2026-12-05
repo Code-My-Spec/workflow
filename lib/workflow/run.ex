@@ -85,6 +85,15 @@ defmodule Workflow.Run do
   """
   @spec cancel(map()) :: :ok
   def cancel(%{"repo" => repo, "kind" => kind, "id" => id} = work) do
+    # One waiting on its owner is in flight nowhere, so unfly says nothing of it.
+    # Seen live: works stopped while waiting stayed parked on the server.
+    waited =
+      with %{"reason" => "waiting on its owner" <> _, "step" => step} <-
+             Checkout.stopped(repo, id),
+           false <- File.exists?(Path.join(works_dir(), "#{id}.json")),
+           do: step,
+           else: (_ -> nil)
+
     Checkout.cancel(repo, id)
     # One waiting for a slot never starts, and is reported stopped here: unfly
     # reports only a work in flight. Seen live: a restart re-took stopped works
@@ -94,6 +103,7 @@ defmodule Workflow.Run do
 
     end_turns(Checkout.root(repo, id))
     unfly(work, {"stopped", nil})
+    if waited, do: Workflow.Report.ended(work, "stopped", waited)
     close_browser(id)
     Checkout.remove(repo, kind, id, work["project"])
   end
