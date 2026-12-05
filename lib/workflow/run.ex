@@ -21,6 +21,7 @@ defmodule Workflow.Run do
 
   @templates %{
     "issue" => {Workflow.Steps, "issue"},
+    "triage" => {Workflow.Steps, "triage"},
     "story" => Workflow.Story,
     "journey" => Workflow.Journey,
     "interview" => Workflow.Interview,
