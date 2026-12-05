@@ -4,8 +4,10 @@ defmodule Workflow.Interview do
   rounds of questions (`interview`), each answered on the work's page while the
   work waits on its `answers` event (`answers`), until it writes the story,
   journey or persona files and passes. The system then merges them into the
-  main copy (`promote`), and an interview's stories and journeys are queued to
-  be built (`queue`).
+  main copy (`promote`), and what it wrote is queued for what it is ready for
+  (`queue`): a stub to be specified, a specified story or journey to be built.
+  An interview is intake and writes stubs; a `specify` work is the
+  specification conversation for one of them.
 
   The rounds are kept with the work's results under no tree (`"rounds"`): each
   its number, its questions and, once the person sent them, its answers. The
@@ -95,10 +97,14 @@ defmodule Workflow.Interview do
   end
 
   @doc """
-  Hands in each story and journey among `written`, at the back of the server's
-  queue by its id. Called once the interview has ended. Seen live: handed in
-  from a step of the interview, a story of the interview's own id was refused
-  as unfinished, and the step said queued.
+  Hands in what each story and journey among `written` is ready for, at the
+  back of the server's queue: a stub (a story with no rules or with a question
+  open, a journey with a stage that has no `done_when`) its specification
+  conversation, as
+  `spec-<id>`; a specified one its build, by its id. Nobody grooms. Called
+  once the work has ended. Seen live: handed in from a step of the interview,
+  a story of the interview's own id was refused as unfinished, and the step
+  said queued.
   """
   def queue(work, written) do
     queued =
@@ -106,23 +112,59 @@ defmodule Workflow.Interview do
           [_, _, folder, id] = Regex.run(@files, path) do
         kind = if folder == "stories", do: "story", else: "journey"
 
-        # Seen live: four stories with no enforced scenario were queued, and each
-        # stopped at its first step for having no criteria.
-        if kind == "story" and unbuilt?(work["repo"] || work["root"], path),
-          do: "story #{id}: not queued, no scenario is enforced",
-          else: "#{kind} #{id}: #{inspect(Workflow.Works.hand_in(%{"kind" => kind, "id" => id}))}"
+        case ready(kind, File.read(Path.join(work["repo"] || work["root"] || "", path))) do
+          :stub ->
+            "#{kind} #{id}: to be specified, #{inspect(Workflow.Works.hand_in(specify(kind, id, path)))}"
+
+          # Seen live: four stories with no enforced scenario were queued, and each
+          # stopped at its first step for having no criteria.
+          :unbuilt ->
+            "story #{id}: not queued, no scenario is enforced"
+
+          :build ->
+            "#{kind} #{id}: #{inspect(Workflow.Works.hand_in(%{"kind" => kind, "id" => id}))}"
+        end
       end
 
     Workflow.Run.next_in_slot()
     Enum.join(queued, ", ")
   end
 
-  defp unbuilt?(root, path) do
-    case File.read(Path.join(root || "", path)) do
-      {:ok, yml} -> Workflow.StoryFile.criteria(Workflow.StoryFile.read(yml)) in [nil, []]
-      {:error, _gone} -> false
+  @doc """
+  What a story or journey file is ready for, read from the file alone:
+  `:stub` (to be specified), `:build`, or `:unbuilt` for a specified story
+  with no scenario enforced. A file that cannot be read is taken as it was
+  before stubs: `:build`.
+  """
+  @spec ready(String.t(), {:ok, String.t()} | {:error, term()}) :: :stub | :build | :unbuilt
+  def ready("story", {:ok, yml}) do
+    story = Workflow.StoryFile.read(yml)
+
+    cond do
+      story["rules"] in [nil, [], ""] -> :stub
+      # A change asked of a specified story waits in its `questions`.
+      story["questions"] not in [nil, [], "", "[]"] -> :stub
+      Workflow.StoryFile.criteria(story) in [nil, []] -> :unbuilt
+      true -> :build
     end
   end
+
+  def ready("journey", {:ok, yml}) do
+    stages = yml |> String.split(~r/^stages:/m, parts: 2) |> Enum.at(1, "")
+    count = length(Regex.scan(~r/^\s+(- )?name:/m, stages))
+    done = length(Regex.scan(~r/^\s+(- )?done_when: *["']?[^\s"']/m, stages))
+    asked = yml =~ ~r/^questions:[ \t]*\n\s+- /m
+    if count == 0 or done < count or asked, do: :stub, else: :build
+  end
+
+  def ready(_kind, _unread), do: :build
+
+  defp specify(kind, id, path),
+    do: %{
+      "kind" => "specify",
+      "id" => "spec-#{id}",
+      "text" => "Specify the #{kind} `#{path}` with the person."
+    }
 
   @doc "The round `questions` were asked as, kept with the work's results."
   @spec asked(String.t(), String.t(), map(), list()) :: :ok
