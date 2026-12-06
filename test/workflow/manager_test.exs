@@ -224,7 +224,7 @@ defmodule Workflow.ManagerTest do
         Workflow.Messages.say(
           "manager",
           "workflow",
-          "issue design-system: waiting on its owner at fix: sent back 8 times"
+          "issue design-system: waiting on its owner at fix: sent back 3 times with nothing changed"
         )
       end)
 
@@ -1007,6 +1007,9 @@ defmodule Workflow.ManagerTest do
         {"git", ["rev-list" | _]} ->
           {"#{n}\n", 0}
 
+        {"git", ["log" | _]} ->
+          {"", 0}
+
         {"git", ["status" | _]} ->
           {"", 0}
 
@@ -1203,6 +1206,7 @@ defmodule Workflow.ManagerTest do
         {"git", ["rev-parse", "--abbrev-ref", "HEAD"]} -> {"trunk\n", 0}
         {"git", ["rev-list" | _]} -> {"0\n", 0}
         {"git", ["status" | _]} -> {"", 0}
+        {"git", ["log" | _]} -> {"", 0}
         {"git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]} -> {dir <> "\n", 0}
       end
     end)

@@ -57,14 +57,16 @@ defmodule Workflow.Run do
     {"demo", "approve", "approve", "reject"}
   ]
 
-  # How often one run sends a work back before it waits on its owner: a later step
-  # failing it, or its agent left on the same step. Seen live: QA sent back to the
-  # same step five times in forty seconds; a coder flipping between two trees
-  # (promote refused, revert, review failed, restore) six times in two minutes.
-  # Eight, since a progressing work is sent back a few times by right: a retry on
-  # a criterion's failing test, a failed review, a red gate. Moving on to the next
-  # criterion is no send-back, so a long work is never parked for its length.
-  @bounces 8
+  # How many send-backs in a row that changed nothing a work takes before it waits
+  # on its owner: a later step failing it, or its agent left on the same step, at a
+  # tree an earlier send-back was already at. Seen live: QA sent back to the same
+  # step five times in forty seconds; a coder flipping between two trees (promote
+  # refused, revert, review failed, restore) six times in two minutes; review
+  # failing three works eight times each at an unchanged branch. A send-back at a
+  # tree none was at before resets the streak, so a progressing work (a retry on a
+  # criterion's failing test, a failed review answered, a red gate fixed) is never
+  # parked for it. Moving on to the next criterion is no send-back at all.
+  @bounces 3
 
   @again "Your last turn ended with the work still on this step and nothing changed."
 
@@ -411,19 +413,59 @@ defmodule Workflow.Run do
 
       work ->
         payload = if is_map(payload), do: payload, else: %{}
-        record_event(work["root"], id, name, payload)
-        # A round's answers are the round's, whatever tree they came in at.
-        if name == "answers", do: Workflow.Interview.answered(work["root"], id, payload)
-
-        # A parked work resumes into a free slot, else as soon as one frees:
-        # the loop's own call, with nothing waited on from the server (John,
-        # 2026-11-29; works held for a server's resume sat for a day).
-        if work["parked"] && not slot?(),
-          do: wait_for_slot(Map.put(work, "event", name)),
-          else: Project.task(fn -> watched(name, work) end)
-
-        :ok
+        event(work, name, payload, red_main(work, name, payload))
     end
+  end
+
+  # Red as main is, which another work owns fixing: it waits, parked at ci, with
+  # nothing recorded, so neither a restart nor a later run sends it back.
+  defp event(work, "ci", _payload, {:waits, owner}) do
+    say(work, "ci red, as main is: #{owner} is fixing main, and this waits for it to go green")
+    report(work)
+    :ok
+  end
+
+  defp event(%{"id" => id} = work, name, payload, _not_waiting) do
+    record_event(work["root"], id, name, payload)
+    # A round's answers are the round's, whatever tree they came in at.
+    if name == "answers", do: Workflow.Interview.answered(work["root"], id, payload)
+    # Before the owner runs on, so its ending never hands a green main over.
+    if name == "ci" and payload["verdict"] != "red", do: main_green(id, payload)
+
+    # A parked work resumes into a free slot, else as soon as one frees:
+    # the loop's own call, with nothing waited on from the server (John,
+    # 2026-11-29; works held for a server's resume sat for a day).
+    if work["parked"] && not slot?(),
+      do: wait_for_slot(Map.put(work, "event", name)),
+      else: Project.task(fn -> watched(name, work) end)
+
+    :ok
+  end
+
+  # See `Workflow.RedMain`: a red ci is main's or the work's own.
+  defp red_main(%{"id" => id}, "ci", %{"verdict" => "red"} = payload),
+    do: Workflow.RedMain.red(id, payload)
+
+  defp red_main(_work, _name, _payload), do: nil
+
+  # The owner's ci went green: main is, at a commit holding each waiting work's own.
+  defp main_green(id, payload) do
+    for waiting <- Workflow.RedMain.green(id) do
+      event(waiting, "ci", %{
+        "verdict" => "green",
+        "commit" => payload["commit"],
+        "note" =>
+          "main went green at #{payload["commit"] || "its next commit"}: #{id} fixed what made it red"
+      })
+    end
+  end
+
+  # The owner of a red main ended without it going green: the first waiting takes it
+  # over, run on from its red ci; one gone meanwhile passes it on.
+  defp red_main_ended(id) do
+    with {next, payload} <- Workflow.RedMain.ended(id),
+         :none <- event(next, "ci", payload),
+         do: red_main_ended(next)
   end
 
   defp record_event(root, id, name, payload),
@@ -528,15 +570,28 @@ defmodule Workflow.Run do
          _said <- say(work, "handed in"),
          :ok <- report(work),
          nil <- landed,
+         # Handed in again with a branch whose work other works landed: done.
+         nil <- on_main(work, Checkout.snapshot(work["root"], work["id"])),
          nil <- kept_turn(turn, work),
          %{} = step <- system_step(work) do
       run.(fn -> watch(step, work) end)
       {step, "started"}
     else
-      :none -> {:none, nil}
-      nil -> started(advanced(work), work)
-      %{agent: _} = turn -> started(turn, work)
-      {:landed, step} -> at_ci(step, work)
+      :none ->
+        {:none, nil}
+
+      %{main: _, by: _} = found ->
+        already_landed(work, found)
+        {nil, nil}
+
+      nil ->
+        started(advanced(work), work)
+
+      %{agent: _} = turn ->
+        started(turn, work)
+
+      {:landed, step} ->
+        at_ci(step, work)
     end
   end
 
@@ -804,17 +859,26 @@ defmodule Workflow.Run do
 
   # How often the work was sent back is kept with it in flight, so a run an event
   # starts (a red ci) counts on; with the last agent's final words, for the stop note.
+  # A work sent back whose branch is on main already is never sent: it is done.
   defp turn(step, %{"id" => id, "root" => root} = work) do
+    snapshot = Checkout.snapshot(root, id)
+
+    case step[:back] && on_main(work, snapshot) do
+      %{} = found -> already_landed(work, found)
+      _not -> turn!(step, work, snapshot)
+    end
+  end
+
+  defp turn!(step, work, snapshot) do
     # The branch's commits before the agent's turn, to tell whether it made one.
-    from =
-      case Checkout.snapshot(root, id) do
-        %{commits: commits} -> commits
-        _no_git -> nil
+    {from, tree} =
+      case snapshot do
+        %{commits: commits, head: head} -> {commits, head}
+        _no_git -> {nil, nil}
       end
 
-    bounces = (work["bounces"] || 0) + if(step[:back], do: 1, else: 0)
-    work = Map.put(work, "bounces", bounces)
-    parked? = bounces >= @bounces
+    work = bounced(work, step, tree)
+    parked? = work["bounces"] >= @bounces
 
     unless parked?, do: say(work, "#{step.name} started (#{step.actor})")
     # Whose turn it is, kept in flight so a restart gives it back (see `kept_turn/2`).
@@ -823,7 +887,7 @@ defmodule Workflow.Run do
 
     case not parked? && agent_turn(step, work) do
       false ->
-        wait(work, step, "sent back #{@bounces} times" <> told(work["said"]))
+        wait(work, step, "sent back #{@bounces} times with nothing changed" <> told(work["said"]))
 
       {:error, error} ->
         stop(work, step, "parked: its run ended in error twice: #{inspect(error)}")
@@ -831,6 +895,36 @@ defmodule Workflow.Run do
       decided ->
         turned(step, work, decided, from)
     end
+  end
+
+  # The streak of send-backs at a tree an earlier send-back was at (see `@bounces`).
+  # Every such tree is kept, so a coder flipping between two counts on.
+  defp bounced(work, %{back: true}, tree) do
+    trees = work["sent_back_at"] || []
+    streak = if tree in trees, do: (work["bounces"] || 0) + 1, else: 0
+    work |> Map.put("bounces", streak) |> Map.put("sent_back_at", Enum.uniq([tree | trees]))
+  end
+
+  defp bounced(work, _step, _tree), do: Map.put_new(work, "bounces", 0)
+
+  # Whether all the branch did is on the main it targets (`Workflow.Checkout.on_main/3`),
+  # its story file aside. One that promoted landed itself: a red ci is its to fix.
+  defp on_main(%{"root" => root} = work, %{main: main, results: results}) do
+    promoted? =
+      Enum.any?(Map.values(results), &match?(%{"promote" => %{"status" => "promoted"}}, &1))
+
+    unless promoted?, do: Checkout.on_main(root, main, Workflow.StoryFile.paths(work))
+  end
+
+  defp on_main(_work, _no_git), do: nil
+
+  # Closed as done, never sent back: other works landed what it was for. The
+  # manager is told (`land/3`), naming what landed it.
+  defp already_landed(%{"id" => id} = work, %{main: main, by: by}) do
+    Logger.info("[Workflow #{id}] already on main #{main}, landed by #{by}")
+    land(work, "done: already on main (#{main}), landed by #{by}", {"done", nil})
+    disown(work)
+    Agents.forget(id)
   end
 
   # A work stopped for good while its agent's turn ran: nothing more is done in it.
@@ -1108,6 +1202,7 @@ defmodule Workflow.Run do
     )
 
     release(id)
+    red_main_ended(id)
     next_in_slot()
   end
 
