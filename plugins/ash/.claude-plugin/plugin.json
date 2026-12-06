@@ -1,0 +1,5 @@
+{
+  "name": "ash",
+  "description": "Ash Framework for the CodeMySpec loop: domains, resources, actions, policies, AshPhoenix forms and AshAuthentication.",
+  "version": "0.3.0"
+}
