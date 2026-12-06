@@ -1,0 +1,12 @@
+#!/usr/bin/env elixir
+# Makes kamal-proxy on <environment>'s box reissue the certificate for <host>,
+# then runs the probe and reports its result.
+#
+#   apply <environment> host=<name> [port=<port>] [days=<days>]
+#
+# The box and its ssh key come from envs/<environment>.enc.env through sops
+# (SOPS_AGE_KEY); no value from it is printed or written. Writes one CTRF JSON
+# report. One JSON event per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/tls.exs", __DIR__)
+Devops.Tls.run(:apply, System.argv())

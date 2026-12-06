@@ -1,0 +1,5 @@
+{
+  "name": "phoenix-web",
+  "description": "Phoenix pages for the CodeMySpec loop: LiveView, HEEx, components, Tailwind and DaisyUI, specs, journeys and the design pass.",
+  "version": "0.3.0"
+}

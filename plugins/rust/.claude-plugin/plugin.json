@@ -1,0 +1,5 @@
+{
+  "name": "rust",
+  "description": "Rust for the CodeMySpec loop: cargo, nextest, rustfmt and clippy, where a test lives and how it is tagged.",
+  "version": "0.1.0"
+}
