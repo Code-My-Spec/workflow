@@ -1,0 +1,42 @@
+# Provisions one environment of this app. Published by the CodeMySpec hosting
+# plugin; copy it to .github/workflows/. CodeMySpec's environments page
+# dispatches it. The work is CodeMySpec's reusable provision-environment
+# workflow, pinned to workflows-v1 (publish-workflows.yml moves it).
+name: provision-environment
+run-name: provision-environment ${{ inputs.environment }}
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to provision (its Kamal destination)
+        required: true
+        type: string
+      box:
+        description: The box to set up, user@host (empty for the environment's BOX_HOST)
+        required: false
+        type: string
+        default: ""
+      host:
+        description: The hostname to serve on, on your own server and domain (empty on a CodeMySpec server)
+        required: false
+        type: string
+        default: ""
+      revoke:
+        description: A public key CodeMySpec once put on your server, taken off once the deploy key opens it (empty for none)
+        required: false
+        type: string
+        default: ""
+permissions:
+  # the provision job pushes a new environment's env file
+  contents: write
+  id-token: write
+  packages: read
+jobs:
+  provision:
+    uses: Code-My-Spec/code_my_spec/.github/workflows/provision-environment.yml@workflows-v1
+    with:
+      environment: ${{ inputs.environment }}
+      box: ${{ inputs.box }}
+      host: ${{ inputs.host }}
+      revoke: ${{ inputs.revoke }}
+    secrets: inherit
