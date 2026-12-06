@@ -107,7 +107,26 @@ defmodule Workflow.Steps do
          else: (_none -> [])
   end
 
+  # The architect's works change no code: they are held to the structure file
+  # and the plan's rules by the plugins' checks alone, not to the project's
+  # whole certify. Seen live (2026-12-06): with main red for a test the
+  # architect could not write, two plans were sent back nine times with
+  # "recipe `static` failed" and stalled until main was fixed.
+  @checks_only ~w(plan survey)
+
   @impl true
+  def perform("certify", %{"root" => root, "kind" => kind} = work, snapshot)
+      when kind in @checks_only do
+    Workflow.Checkout.checks(
+      root,
+      work["project"],
+      snapshot.main,
+      kind,
+      %{"status" => "passed"},
+      work["id"]
+    )
+  end
+
   def perform("certify", %{"root" => root} = work, snapshot) do
     case Workflow.Checkout.certify(root, snapshot, work["project"], work["id"]) do
       %{"status" => "passed"} = passed ->

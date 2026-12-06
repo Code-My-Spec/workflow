@@ -17,6 +17,8 @@ defmodule Workflow.Eval.Architect do
   @structure ".code_my_spec/architecture/structure.json"
   @check ~r/client_utils\.structure|bin\/structure/
 
+  @first_note ~r/^(Plan the story or journey this work names|Survey this project)/
+
   @doc "The audit of `repo`'s architect works, newest last: `plans`, `builds` and `findings`."
   @spec audit(String.t()) :: map()
   def audit(repo) do
@@ -70,7 +72,11 @@ defmodule Workflow.Eval.Architect do
       "seconds" => seconds(lines),
       "turns" => length(prompts),
       # Why it was asked again: each later prompt's first line, cut short.
-      "returns" => prompts |> Enum.drop(1) |> Enum.map(&reason/1),
+      # A later prompt that is the step's own first note is the work handed in
+      # again (a replan, kept in the same transcript), not a return.
+      "returns" =>
+        prompts |> Enum.drop(1) |> Enum.map(&reason/1) |> Enum.reject(&(&1 =~ @first_note)),
+      "runs" => 1 + (prompts |> Enum.drop(1) |> Enum.count(&(reason(&1) =~ @first_note))),
       "tool_calls" => length(calls),
       "read_story" => seen =~ "stories/#{subject}" or seen =~ "journeys/#{subject}",
       "read_structure" => seen =~ "structure.json",
@@ -92,8 +98,10 @@ defmodule Workflow.Eval.Architect do
   def build(lines, subject) do
     plan = "plans/#{subject}.json"
 
+    # A read is a tool call naming the plan's file; what an agent says of it also counts.
     read =
-      for %{"event" => "assistant", "role" => role, "ts" => ts} = line <- lines,
+      for %{"event" => event, "role" => role, "ts" => ts} = line <- lines,
+          event in ["tool_start", "assistant"],
           inspect(line["payload"], limit: :infinity) =~ plan,
           reduce: %{} do
         acc -> Map.put_new(acc, role, ts)

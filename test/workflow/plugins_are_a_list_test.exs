@@ -177,4 +177,38 @@ defmodule Workflow.PluginsAreAListTest do
 
     assert note =~ "work s1"
   end
+
+  # Seen live, 2026-12-06: with main red, two plans were sent back nine times by
+  # the project's own certify, for a failure the architect could not fix.
+  test "the architect's works are certified by the plugins' checks alone, not the project's certify",
+       %{tmp_dir: tmp} do
+    core =
+      plugin(tmp, "core", %{
+        "checks/plan" => "echo \"plan check for $WORKFLOW_WORK\"; exit 1\n",
+        "checks/survey" => "exit 0\n"
+      })
+
+    use_plugins([core])
+    root = Path.join(tmp, "copy")
+    File.mkdir_p!(root)
+    # A project whose certify could only fail: it is never run.
+    File.write!(Path.join(root, "justfile"), "certify dir:\n    exit 9\n")
+    snapshot = %{main: "main", head: "h", commits: 1, results: %{}}
+
+    assert %{"status" => "failed", "note" => note} =
+             Workflow.Steps.perform(
+               "certify",
+               %{"root" => root, "kind" => "plan", "id" => "plan-s1"},
+               snapshot
+             )
+
+    assert note =~ "plan check for plan-s1"
+
+    assert %{"status" => "passed"} =
+             Workflow.Steps.perform(
+               "certify",
+               %{"root" => root, "kind" => "survey", "id" => "survey"},
+               snapshot
+             )
+  end
 end
