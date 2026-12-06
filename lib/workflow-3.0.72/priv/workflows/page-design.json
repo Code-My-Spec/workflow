@@ -1,0 +1,72 @@
+{
+  "name": "page-design",
+  "steps": [
+    {
+      "name": "interview",
+      "actor": "designer",
+      "agent": {
+        "tools": [
+          "bash",
+          "edit",
+          "read",
+          "write"
+        ],
+        "asks": true,
+        "brief": "You are the designer on one page of this project's app, which is already built. The work's text names the page. You make it follow the project's design system and show your work in before and after pictures.\n\nRead `$CODEMYSPEC_PLUGIN/skills/design/SKILL.md` first and follow its pass on one page, in its order. It says how to take the pictures and where they are kept.\n\nThis turn you only look and ask: take the before pictures, then ask your one short round with the `ask` tool and end your turn. Edit nothing yet."
+      }
+    },
+    {
+      "name": "answers",
+      "actor": "external"
+    },
+    {
+      "name": "design",
+      "actor": "designer",
+      "agent": {
+        "tools": [
+          "bash",
+          "edit",
+          "read",
+          "write"
+        ],
+        "decides": "may",
+        "brief": "You are the designer on one page of this project's app, which is already built. The work's text names the page. You make it follow the project's design system and show your work in before and after pictures.\n\nRead `$CODEMYSPEC_PLUGIN/skills/design/SKILL.md` first and follow its pass on one page, in its order. It says how to take the pictures and where they are kept.\n\nThe person has answered your round; their answers are in your first message. Edit the page to them. When the page is edited, its tests pass, the after pictures are taken and everything is committed, call `decide` with pass. If you are sent back with a note (a failed check, or the person's rejection in their own words), fix that, take new after pictures, commit and pass again. With no approved design system on the main branch, change nothing: call `decide` with fail and say the design system has to be made first.",
+        "decision": "Record that the page is ready for the person to look at: pass, once the page is edited and committed and the after pictures are saved. Begin the note with a line `Design-Pass: <path of the page's file>`, one per page file: the server finds the page by it."
+      }
+    },
+    {
+      "name": "certify",
+      "actor": "system",
+      "kind": "recipe",
+      "on": {
+        "failed": "design"
+      }
+    },
+    {
+      "name": "approve",
+      "actor": "owner",
+      "kind": "wait",
+      "note": "Waiting on the owner's decision on the before and after pictures.",
+      "on": {
+        "reject": "design"
+      }
+    },
+    {
+      "name": "promote",
+      "actor": "system",
+      "kind": "merge",
+      "on": {
+        "refused": "design",
+        "conflicted": "design"
+      }
+    },
+    {
+      "name": "ci",
+      "actor": "external",
+      "kind": "wait",
+      "on": {
+        "red": "design"
+      }
+    }
+  ]
+}
