@@ -1,0 +1,5 @@
+{
+  "name": "dioxus",
+  "description": "Full-stack Dioxus for the CodeMySpec loop: one crate compiled for the server and the browser, pages and server functions, rules and data with sqlx, members and sessions, Tailwind and daisyUI, and starting an app.",
+  "version": "0.1.0"
+}

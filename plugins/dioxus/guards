@@ -1,0 +1,8 @@
+# The test boundary and its guards: a reviewer is shown every change to them.
+# One per line. A path is that file or everything under that folder; a line
+# starting with * is any path that ends with the rest.
+justfile
+Dioxus.toml
+tests/main.rs
+style/daisyui.mjs
+style/daisyui-theme.mjs
