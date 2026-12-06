@@ -189,6 +189,27 @@ A file that is not there stops the boot with a message naming it. With no
 {"instructions": "/path/to/brief.md"}
 ```
 
+## Evals
+
+The scenario evals under `evals/` run a real model (`mix workflow.eval`,
+`mix workflow.eval.triage`). The baseline runs none: it reads what works
+already left in each project's git directory and prints a scorecard.
+
+```sh
+mix workflow.eval.baseline                      # every project the loop home configures
+mix workflow.eval.baseline path/to/repo --since 2026-12-01 --out baseline.json
+```
+
+It prints two tables. Works by kind: how many landed, stopped, were cancelled
+or are open; for landed works the median commits, reviews and review gaps; CI
+red over CI runs (a skipped CI is no run), flaky tests and failed certifies;
+for interviews and specify works, the rounds answered and questions answered.
+Runs by step, from the conversation files: agent runs, median turns, runs that
+did not end `completed`, tool calls, tool errors, and runs sent back for
+leaving changes uncommitted. A finished work's conversation used to be
+deleted, so it says how many works had a transcript rather than count the rest
+as zero.
+
 ## License
 
 Apache License 2.0. See `LICENSE`.

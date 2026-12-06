@@ -74,6 +74,12 @@ defmodule Workflow.Run do
   # The note of the ci verdict a loop with no server gives itself.
   @no_server "no server, certify was the gate"
 
+  @uncommitted "You left changes uncommitted. Commit them with git, then end your turn."
+
+  @doc "The note an agent that left changes uncommitted is sent back with; the baseline eval counts it."
+  @spec uncommitted_note() :: String.t()
+  def uncommitted_note, do: @uncommitted
+
   @doc "Runs what the system can and answers the step the work is left on, nil when done."
   @spec step(map()) :: Workflow.step() | nil | :none
   def step(work) do
@@ -845,7 +851,7 @@ defmodule Workflow.Run do
       note =
         case Checkout.ignored_changes(root) do
           [] ->
-            "You left changes uncommitted. Commit them with git, then end your turn."
+            @uncommitted
 
           paths ->
             "These changed paths are committed but named in .gitignore: " <>
