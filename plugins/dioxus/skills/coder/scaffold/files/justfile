@@ -1,0 +1,132 @@
+# The loop and CI reach this project only through these recipes. Each check
+# leaves one SARIF file in .code_my_spec/evidence/ through the core plugin's
+# evidence writer; the loop and CI give the plugin's place in CODEMYSPEC_PLUGIN.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# rustup installs cargo and its tools here, which a service's PATH rarely names.
+export PATH := env("CARGO_HOME", env("HOME") / ".cargo") / "bin" + ":" + env("PATH")
+
+evidence := quote(env("CODEMYSPEC_PLUGIN", "set-CODEMYSPEC_PLUGIN-to-the-core-plugin") / "bin/evidence")
+structure := quote(env("CODEMYSPEC_PLUGIN", "set-CODEMYSPEC_PLUGIN-to-the-core-plugin") / "bin/structure")
+junit := env("CARGO_TARGET_DIR", "target") / "nextest/default/junit.xml"
+
+# This copy's development database, named for the copy's folder so two copies
+# never share one. Every test makes a database of its own beside it
+# (`#[sqlx::test]`) and removes it when it passes.
+copy := "_" + `pwd | shasum | cut -c1-8`
+postgres := env("POSTGRES_URL", "postgres://postgres:postgres@localhost:5432")
+export DATABASE_URL := postgres / "__app___development" + copy
+
+# List available recipes
+default:
+    @just --list
+
+# Run the app, rebuilding both halves on a change: http://localhost:8080
+server: database
+    dx serve --web
+
+# Both halves as they ship, and the css from the classes in the pages.
+build:
+    dx build --web
+
+# A new, empty migration: `just migration add_tasks`. Write its SQL, then
+# `just run`: every test starts from all migrations.
+migration name:
+    @f="migrations/$(date -u +%Y%m%d%H%M%S)_{{name}}.sql"; : > "$f"; echo "$f"
+
+# Create this copy's development database where it is missing.
+database:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root="{{postgres}}/postgres"
+    db="__app___development{{copy}}"
+    psql "$root" -Atc "select 1 from pg_database where datname = '$db'" | grep -q 1 ||
+        psql "$root" -qc "create database \"$db\""
+
+# The loop runs this once in a work copy it has just cut, before any step. A
+# copy with no build yet starts from the main checkout's (a clone on the disk,
+# no bytes copied where the disk can), so it compiles only what it changes.
+copy-setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+    if [ ! -d target ] && [ -d "$main/target" ] && [ "$main" != "$PWD" ]; then
+        cp -cR "$main/target" target 2>/dev/null || cp -R --reflink=auto "$main/target" target
+    fi
+    cargo fetch --locked
+    just database
+
+# The loop runs this in a work copy before removing it: its database goes.
+copy-teardown:
+    psql "{{postgres}}/postgres" -qc 'drop database if exists "__app___development{{copy}}" with (force)'
+
+# Every test, a result per test as SARIF evidence. The loop runs this after QA
+# writes a test. Words after the folder choose tests by name:
+# `just run "$(mktemp -d)" stories::task_title`.
+run _loop_dir *filter: database
+    {{evidence}} run nextest --junit {{quote(junit)}} --scan tests -- cargo nextest run --features server --no-fail-fast {{filter}}
+
+# Format, then clippy on each half with warnings refused, each as SARIF evidence.
+# Then, in a project with a structure file (.code_my_spec/architecture/structure.json),
+# the structure check: a use of a name the file does not allow fails static, and
+# so certify. It reads both halves at once, from rust-analyzer's index.
+static *_loop_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export EVIDENCE_CORRELATION="${EVIDENCE_CORRELATION:-$(uuidgen | tr 'A-Z' 'a-z')}"
+    {{evidence}} run format -- cargo fmt --all -- --check
+    {{evidence}} stamp clippy .code_my_spec/evidence/clippy.out -- bash -o pipefail -c \
+        'cargo clippy --all-targets --features server --message-format=json -- -D warnings | clippy-sarif'
+    {{evidence}} stamp clippy-browser .code_my_spec/evidence/clippy-browser.out -- bash -o pipefail -c \
+        'cargo clippy --lib --bins --target wasm32-unknown-unknown --features web --message-format=json -- -D warnings | clippy-sarif'
+    if [ -f .code_my_spec/architecture/structure.json ]; then
+        {{evidence}} stamp structure .code_my_spec/evidence/structure.out -- {{structure}} rust --format sarif
+    fi
+
+# The loop's certify: the static checks.
+certify *_loop_dir:
+    @just static
+
+# The loop's demo step: the journeys' tests run once, and the last page each
+# stage saw is left in <dir> as a screenshot, `<journey>/<nn>-<stage>.png`, for
+# the owner and attached to the run's evidence, which the loop uploads. The
+# pages are the server's HTML with the project's stylesheet, opened from disk
+# by `agent-browser`: no app is started.
+demo dir: database
+    mkdir -p {{quote(dir)}}
+    {{evidence}} run demo --attach {{quote(dir)}} -- just demo-slides "$(cd {{quote(dir)}} && pwd)"
+
+demo-slides dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir={{quote(dir)}}
+    pages="$(mktemp -d)"
+    SLIDES_DIR="$pages" cargo nextest run --features server --no-fail-fast --no-tests=pass journeys::
+    trap 'agent-browser --session "demo-$$" close >/dev/null 2>&1 || true' EXIT
+    for f in tests/journeys/*.rs; do
+        journey="$(basename "$f" .rs)"
+        awk -F'"' '/^\/\/ stage: "/ {stage=$2} /^async fn / && stage {split($0, w, /[ (]/); print ++n, stage, w[3]; stage=""}' "$f" |
+        while read -r n stage test; do
+            page="$pages/journeys.$journey.$test.html"
+            [ -f "$page" ] || continue
+            agent-browser --session "demo-$$" open "file://$page" >/dev/null
+            mkdir -p "$dir/${journey//_/-}"
+            agent-browser --session "demo-$$" screenshot "$dir/${journey//_/-}/$(printf '%02d-%s' "$n" "$stage").png" --full >/dev/null
+        done
+    done
+
+# A project's own ci checks, run after static.
+ci-extra:
+    @true
+
+# CI runs this in a clean checkout: the static checks, every test (with a CTRF
+# report for the server), and the build that ships.
+ci *_loop_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export EVIDENCE_CORRELATION="${EVIDENCE_CORRELATION:-$(uuidgen | tr 'A-Z' 'a-z')}"
+    just static
+    just ci-extra
+    just database
+    {{evidence}} run nextest --junit {{quote(junit)}} --ctrf --scan tests -- cargo nextest run --features server --no-fail-fast
+    {{evidence}} run build -- dx bundle --web --release
