@@ -1227,10 +1227,12 @@ defmodule Workflow.Run do
 
   @doc """
   How many works hold a slot: those in flight, but those parked, waiting on
-  their ci event. A work waiting on its owner is not in flight at all.
+  their ci event, and those run directly (`Workflow.Works.direct/1`), which
+  change no code. A work waiting on its owner is not in flight at all.
   """
   @spec running(String.t()) :: non_neg_integer()
-  def running(dir \\ works_dir()), do: Enum.count(read_works(dir), &(&1["parked"] != true))
+  def running(dir \\ works_dir()),
+    do: Enum.count(read_works(dir), &(&1["parked"] != true and &1["direct"] != true))
 
   @doc """
   Whether a slot is free on the machine, under the cap its projects share

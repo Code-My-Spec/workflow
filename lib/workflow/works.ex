@@ -81,6 +81,23 @@ defmodule Workflow.Works do
   end
 
   @doc """
+  Direct execution, beside the queue (John, 2026-12-05: "you should have
+  queuing and direct execution on workflow"): a record the server pushed as
+  `"run"` is claimed and started at once. It was never queued, waits for no
+  slot and holds none (`Workflow.Run.running/1`), since it changes no code.
+  One this loop already runs is left alone: the server may send it twice.
+  """
+  @spec direct(map()) :: :ok
+  def direct(%{"id" => id} = record) do
+    with false <- Enum.any?(Run.story_works(), &(&1["id"] == id)),
+         {:ok, work} <- claim(record) do
+      Run.start(Map.put(work, "direct", true))
+    end
+
+    :ok
+  end
+
+  @doc """
   Every work this loop has claimed and the server still holds open, run on from
   the step its record shows; one the loop already keeps (in flight or queued)
   is left to it. Asked once, at the line's first join.
@@ -95,7 +112,7 @@ defmodule Workflow.Works do
             status in ["queued", "running"],
             id not in kept do
           Logger.info("[Workflow #{id}] recovered from its record at #{record["step"] || status}")
-          run(work(record))
+          run(recovered(record))
         end
 
       other ->
@@ -105,10 +122,15 @@ defmodule Workflow.Works do
     :ok
   end
 
+  # A direct work's record says so by its kind's own key, on a server that sends it.
+  defp recovered(%{"direct" => true} = record), do: record |> work() |> Map.put("direct", true)
+  defp recovered(record), do: work(record)
+
   # A work queued behind another is queued again; any other is started while
   # the machine has a slot, else waits for one. Seen live: a restart started all
   # 21 claimed works at once against a cap of 5, and the machine ground to a halt.
   defp run(%{"behind" => "" <> _} = work), do: Run.queue(work)
+  defp run(%{"direct" => true} = work), do: Run.start(work)
   defp run(work), do: if(Run.slot?(), do: Run.start(work), else: Run.wait_for_slot(work))
 
   @doc """
