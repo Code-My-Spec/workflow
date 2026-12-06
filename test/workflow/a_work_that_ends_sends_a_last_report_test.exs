@@ -152,7 +152,14 @@ defmodule Workflow.AWorkThatEndsSendsALastReportTest do
   test "a-work-that-ends-sends-a-last-report: criterion 1 - stopping a work waiting on its owner pushes exactly one last report, stopped, at the step it waited on",
        %{work: work, in_flight: file} do
     Checkout.keep(work["root"], "i1", work)
-    Checkout.stop(work["root"], "i1", "fix", "waiting on its owner: sent back 8 times")
+
+    Checkout.stop(
+      work["root"],
+      "i1",
+      "fix",
+      "waiting on its owner: sent back 3 times with nothing changed"
+    )
+
     refute File.exists?(file)
     flush()
 

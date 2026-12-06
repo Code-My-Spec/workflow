@@ -118,21 +118,11 @@ defmodule Workflow.Works do
   from its `"content"`, its domain object's file, with its `"instructions"`.
   """
   @spec work(map()) :: map()
-  def work(%{"subject" => subject, "content" => "" <> content} = record)
-      when subject in [nil, %{}] do
-    # shortcut: read as the file says, with none of a hand-in's checks (ids,
-    # open questions); run it through the manager's hand-in when that bites.
-    read = Workflow.StoryFile.read(content)
-
-    read
-    |> Map.put("criteria", Workflow.StoryFile.criteria(read))
-    |> Map.merge(Map.take(record, ["instructions"]))
-    |> then(&work(Map.merge(record, %{"subject" => &1, "content" => nil})))
-  end
-
-  # Seen live: a journey pulled a second after its interview pushed it came with
-  # no content (the server's copy of main is a webhook behind) and stopped for
-  # having no stages. The main copy here already has the file.
+  # The repository wins: a story or journey is read from its file in the main
+  # copy here, whatever the record carries. Seen live: the server's copy of main
+  # is a webhook behind, so a story pulled after its specification landed came
+  # with the draft, which was written over the specified file (2026-12-05); and
+  # a journey pulled a second after its interview pushed it came with no content.
   def work(%{"kind" => kind} = record) when kind in ["story", "journey"] do
     here = here()
 
@@ -140,13 +130,31 @@ defmodule Workflow.Works do
          "" <> repo <- here["repo"],
          path = Workflow.StoryFile.located(Map.merge(record, here), repo),
          {:ok, content} <- File.read(Path.join(repo, path)) do
-      work(%{"subject" => nil} |> Map.merge(record) |> Map.put("content", content))
+      read(record, content)
     else
-      _unread -> plain(record)
+      _unread -> served(record)
     end
   end
 
-  def work(record), do: plain(record)
+  def work(record), do: served(record)
+
+  # What the server sent: its copy of the file, where the main copy has none.
+  defp served(%{"content" => "" <> content} = record) do
+    if record["subject"] in [nil, %{}], do: read(record, content), else: plain(record)
+  end
+
+  defp served(record), do: plain(record)
+
+  # shortcut: read as the file says, with none of a hand-in's checks (ids,
+  # open questions); run it through the manager's hand-in when that bites.
+  defp read(record, content) do
+    read = Workflow.StoryFile.read(content)
+
+    read
+    |> Map.put("criteria", Workflow.StoryFile.criteria(read))
+    |> Map.merge(Map.take(record, ["instructions"]))
+    |> then(&plain(Map.merge(record, %{"subject" => &1, "content" => nil})))
+  end
 
   defp here do
     (Workflow.Manager.configured() || %{})

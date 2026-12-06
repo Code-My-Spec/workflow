@@ -19,7 +19,9 @@ defmodule Workflow.Parts do
     do:
       "Your work is this #{noun}'s criteria, as your first message gives them, and nothing " <>
         "from another story file: the other `.code_my_spec/stories/*.yml` and " <>
-        "`stories/*.yml` in the checkout are other works', not yours to build or judge by.\n\n"
+        "`stories/*.yml` in the checkout are other works', not yours to build or judge by. " <>
+        "Never change a story or journey file, this #{noun}'s included: the product manager " <>
+        "writes those, and a change to one is left out when your work is merged.\n\n"
 
   def qa(word, noun) do
     %{
@@ -174,8 +176,21 @@ defmodule Workflow.Parts do
   def perform("run", %{"root" => root} = work, _snapshot),
     do: Workflow.Checkout.test(root, work["project"], work["id"])
 
-  def perform("certify", %{"root" => root} = work, snapshot),
-    do: Workflow.Checkout.certify(root, snapshot, work["project"], work["id"])
+  # Then the plugins' own checks for the kind, as an issue's or a task's certify
+  # runs them: a stack's plugin holds a story to its plan there.
+  def perform("certify", %{"root" => root} = work, snapshot) do
+    with %{"status" => "passed"} = passed <-
+           Workflow.Checkout.certify(root, snapshot, work["project"], work["id"]) do
+      Workflow.Checkout.checks(
+        root,
+        work["project"],
+        snapshot.main,
+        work["kind"],
+        passed,
+        work["id"]
+      )
+    end
+  end
 
   def perform("promote", %{"root" => root} = work, snapshot),
     do: Workflow.Checkout.promote(root, snapshot, work["id"])

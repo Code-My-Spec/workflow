@@ -164,4 +164,17 @@ defmodule Workflow.PluginsAreAListTest do
 
     assert note =~ "main in copy"
   end
+
+  test "a check is told which work it is run for, and a story's certify runs it", %{tmp_dir: tmp} do
+    core = plugin(tmp, "core", %{"checks/story" => "echo \"work $WORKFLOW_WORK\"; exit 1\n"})
+    use_plugins([core])
+    root = Path.join(tmp, "copy")
+    File.mkdir_p!(root)
+    passed = %{"status" => "passed", "dir" => "x"}
+
+    assert %{"status" => "failed", "note" => note} =
+             Workflow.Checkout.checks(root, nil, "main", "story", passed, "s1")
+
+    assert note =~ "work s1"
+  end
 end

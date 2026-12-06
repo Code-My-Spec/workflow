@@ -245,7 +245,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
     assert note =~ "+      - fails: A member tries to invite and is told only owners can."
   end
 
-  test "story-hand-in-pins-a-commit: criterion 6 - a hand-in naming an existing story file commits nothing; one carrying its text still commits 'the story as handed in'",
+  test "story-hand-in-pins-a-commit: criterion 6 - a hand-in naming an existing story file commits nothing, and neither does one carrying its text",
        %{repo: repo, tool: tool} do
     head = commit(repo, [{@path, story("As an owner I want to invite.")}], false)
 
@@ -271,7 +271,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
     assert {:ok, _said} = hand_in(tool, full)
     assert_receive {:agent, _step, %{"id" => "s2"}}, 5_000
 
-    assert git(repo <> "-s2", ["log", "--format=%s", "#{head}..HEAD"]) ==
-             "story s2: the story as handed in"
+    # Nor does one carrying its text: story files are the product manager's.
+    assert git(repo <> "-s2", ["rev-list", "#{head}..HEAD"]) == ""
   end
 end

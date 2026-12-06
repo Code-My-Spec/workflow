@@ -518,7 +518,7 @@ defmodule Workflow.Checkout do
     update(root, id, fn found ->
       found
       # A run's send-backs are kept in flight only: a work handed in again counts afresh.
-      |> Map.put("work", Map.drop(work, ["agent", "agents", "bounces", "said"]))
+      |> Map.put("work", Map.drop(work, ["agent", "agents", "bounces", "sent_back_at", "said"]))
       |> Map.delete("stopped")
     end)
 
@@ -820,6 +820,31 @@ defmodule Workflow.Checkout do
   end
 
   @doc """
+  Whether everything the branch did is on `main` already: its own commits change
+  some path besides `except` (its story file), yet merging it into `main` would
+  change none. Seen live: three works sent back eight times each by review, other
+  works having landed the same features. `%{main: sha, by: "<sha> <subject>"}`,
+  `by` the main commit that last touched what the branch changed; nil otherwise,
+  for a branch that did nothing yet, one that conflicts, or one unread.
+  """
+  @spec on_main(String.t(), String.t(), [String.t()]) :: %{main: String.t(), by: String.t()} | nil
+  def on_main(root, main, except \\ []) do
+    with {:ok, touched} <-
+           git(root, ["log", "--no-merges", "--name-only", "--format=", "#{main}..HEAD"]),
+         [_ | _] = paths <- Enum.uniq(String.split(touched, "\n", trim: true)) -- except,
+         {:ok, merged} <- git(root, ["merge-tree", "--write-tree", main, "HEAD"]),
+         [tree | _] <- String.split(merged, "\n"),
+         {:ok, left} <- git(root, ["diff", "--name-only", main, tree]),
+         [] <- String.split(left, "\n", trim: true) -- except,
+         {:ok, sha} <- git(root, ["rev-parse", "--short", main]),
+         {:ok, by} <- git(root, ["log", "-1", "--format=%h %s", main, "--" | paths]) do
+      %{main: sha, by: by}
+    else
+      _not_on_main -> nil
+    end
+  end
+
+  @doc """
   Merges the main copy's branch, then analyses `dir` of the checkout with the
   recipe certify, for the work `id` (see `analyse/6`).
   """
@@ -838,13 +863,22 @@ defmodule Workflow.Checkout do
   @doc """
   The plugins' own checks for a work of `kind` (`Workflow.Plugin.checks/1`), run
   with `sh` in `dir` of the checkout once certify passed there, in order, with
-  the plugins' env and the main branch as `WORKFLOW_MAIN`: `passed` when every
-  one exits 0, else failed with the first red one's output as the note.
+  the plugins' env, the main branch as `WORKFLOW_MAIN` and the work's id as
+  `WORKFLOW_WORK`: `passed` when every one exits 0, else failed with the first
+  red one's output as the note.
   """
-  @spec checks(String.t(), String.t() | nil, String.t(), String.t() | nil, map()) :: map()
-  def checks(root, dir, main, kind, passed) do
+  @spec checks(
+          String.t(),
+          String.t() | nil,
+          String.t(),
+          String.t() | nil,
+          map(),
+          String.t() | nil
+        ) ::
+          map()
+  def checks(root, dir, main, kind, passed, id \\ nil) do
     project = Path.join(root, dir || ".")
-    env = recipe_env([{"WORKFLOW_MAIN", main}])
+    env = recipe_env([{"WORKFLOW_MAIN", main}] ++ if(id, do: [{"WORKFLOW_WORK", id}], else: []))
 
     Enum.find_value(Workflow.Plugin.checks(kind), passed, fn script ->
       case cmd("sh", [script], cd: project, stderr_to_stdout: true, env: env) do
@@ -963,9 +997,12 @@ defmodule Workflow.Checkout do
   "pushed" said for it names the landing work, `id`. `trailers` end the merge
   commit's message: a record in the main copy's history that no later commit
   can take back (a journey's `Demo-Approved: <id>`).
+
+  Story and journey files are the product manager's, whose own works say so
+  with `product`: any other work's merge keeps each as the main copy has it.
   """
-  @spec promote(String.t(), map(), String.t() | nil, [String.t()]) :: map()
-  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ []) do
+  @spec promote(String.t(), map(), String.t() | nil, [String.t()], boolean()) :: map()
+  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ [], product \\ false) do
     # The commit, not the branch: a detached checkout has no branch to name.
     {:ok, commit} = git(root, ~w(rev-parse HEAD))
 
@@ -978,9 +1015,56 @@ defmodule Workflow.Checkout do
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
       with :ok <- follow(main_copy, remote, branch) do
-        land(main_copy, commit, remote, branch, before, id, trailers)
+        kept = if product, do: [], else: story_files(main_copy, commit)
+        land(main_copy, commit, remote, branch, before, id, trailers, kept)
       end
     end)
+  end
+
+  # Story and journey files are the product manager's: a work is built from the
+  # one in the repository, and its merge keeps every one as the main copy has
+  # it, whatever the work did to it (John, 2026-12-05). These are the ones the
+  # work changed. Refusing them instead was tried and taken out on 2026-12-03:
+  # a work went (promote refused, revert, review failed, restore) in a circle.
+  defp story_files(main_copy, commit) do
+    names =
+      case git(main_copy, ["diff", "--name-only", "HEAD...#{commit}"]) do
+        {:ok, names} -> names
+        # Unread (no common history): `land/8` says why the merge cannot be made.
+        _unread -> ""
+      end
+
+    for name <- String.split(names, "\n", trim: true),
+        name =~ ~r{(^|/)(\.code_my_spec/(stories|journeys)|stories)/[^/]+\.yml$},
+        do: name
+  end
+
+  # The merge, with `kept` left as the main copy has them: put back where it has
+  # the file, taken out where it has none. A conflict in any other file stands.
+  defp merge(main_copy, commit, message, []),
+    do: git(main_copy, ["merge", "--no-ff"] ++ message ++ [commit])
+
+  defp merge(main_copy, commit, message, kept) do
+    merged = git(main_copy, ["merge", "--no-ff", "--no-commit", commit])
+
+    for path <- kept do
+      case git(main_copy, ["cat-file", "-e", "HEAD:" <> path]) do
+        {:ok, _there} -> git(main_copy, ["checkout", "HEAD", "--", path])
+        _none -> git(main_copy, ["rm", "-q", "-f", "--ignore-unmatch", "--", path])
+      end
+    end
+
+    case git(main_copy, ~w(diff --name-only --diff-filter=U)) do
+      {:ok, ""} ->
+        Logger.info(
+          "[Workflow] the merge of #{commit} keeps the main copy's #{Enum.join(kept, ", ")}"
+        )
+
+        git(main_copy, ["commit", "-q"] ++ message)
+
+      _unmerged ->
+        with {:ok, _clean} <- merged, do: {:error, "the merge was left with conflicts"}
+    end
   end
 
   # Takes the remote branch's new commits into the main copy before a work
@@ -1024,13 +1108,13 @@ defmodule Workflow.Checkout do
     %{"status" => "conflicted", "note" => note}
   end
 
-  defp land(main_copy, commit, remote, branch, before, id, trailers) do
+  defp land(main_copy, commit, remote, branch, before, id, trailers, kept) do
     message =
       if trailers == [],
         do: ["--no-edit"],
         else: ["-m", "Merge #{id}\n\n" <> Enum.join(trailers, "\n")]
 
-    case git(main_copy, ["merge", "--no-ff"] ++ message ++ [commit]) do
+    case merge(main_copy, commit, message, kept) do
       {:ok, _merged} ->
         {:ok, landed} = git(main_copy, ~w(rev-parse HEAD))
 

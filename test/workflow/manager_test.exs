@@ -224,7 +224,7 @@ defmodule Workflow.ManagerTest do
         Workflow.Messages.say(
           "manager",
           "workflow",
-          "issue design-system: waiting on its owner at fix: sent back 8 times"
+          "issue design-system: waiting on its owner at fix: sent back 3 times with nothing changed"
         )
       end)
 
@@ -355,7 +355,7 @@ defmodule Workflow.ManagerTest do
              "name that landing target (its folder and branch) whenever you are asked where work lands"
   end
 
-  test "story-shape: hand_in takes a story's title, workflow, story, rules with scenarios and questions, and the work started (and its stories/<id>.yml) carries them",
+  test "story-shape: hand_in takes a story's title, workflow, story, rules with scenarios and questions, and the work started carries them",
        %{tmp_dir: dir} do
     repo = Path.join(dir, "repo")
     File.mkdir_p!(Path.join(repo, "proj"))
@@ -435,14 +435,6 @@ defmodule Workflow.ManagerTest do
     assert {:ok, _said} = hand_in.execute.(shaped, %{})
     assert_receive {:agent, _agent, work}, 5_000
     assert Map.take(work, Map.keys(shaped)) == shaped
-
-    yml = File.read!(Path.join([repo <> "-s1", "proj", "stories", "s1.yml"]))
-    assert yml =~ "title: Invite a teammate"
-    assert yml =~ "journey: team-setup"
-    refute yml =~ "workflow:"
-    assert yml =~ "- rule: Only an owner may invite."
-    assert yml =~ "- fails: A member tries to invite and is told only owners can."
-    assert yml =~ "- Can an owner cancel a sent invite?"
   end
 
   test "record-stories: criterion 4 - hand_in with a kind of story and only the id of a recorded story starts the work with the text and scenarios read from stories/<id>.yml, and the work makes no second story commit when the file is unchanged",
@@ -528,7 +520,7 @@ defmodule Workflow.ManagerTest do
     file =
       Path.join(
         repo,
-        Workflow.StoryFile.path(Map.merge(story, %{"kind" => "story", "project" => "proj"}))
+        Workflow.StoryFile.located(%{"id" => story["id"], "project" => "proj"}, repo)
       )
 
     File.mkdir_p!(Path.dirname(file))
@@ -605,100 +597,6 @@ defmodule Workflow.ManagerTest do
     refute_receive {:agent, _pid, _work}, 300
     assert Path.wildcard(Path.join(Workflow.Run.works_dir(), "*.json")) == []
     refute File.exists?(repo <> "-nope")
-  end
-
-  test "record-stories: criterion 6 - hand_in with the full fields writes the story file in the work's first commit, as today",
-       %{tmp_dir: dir} do
-    repo = Path.join(dir, "repo")
-    File.mkdir_p!(Path.join(repo, "proj"))
-    File.write!(Path.join([repo, "proj", "README.md"]), "hello\n")
-
-    git = fn cd, args ->
-      {out, 0} = System.cmd("git", args, cd: cd, stderr_to_stdout: true)
-      out
-    end
-
-    stand_in_recipes(repo)
-
-    for args <- [
-          ~w(init -b main),
-          ~w(config user.email test@example.com),
-          ~w(config user.name Test),
-          ~w(add -A),
-          ~w(commit -m initial)
-        ],
-        do: git.(repo, args)
-
-    agents = %{"qa" => %{"provider" => "claude-code"}}
-
-    configure(
-      Map.merge(@manager, %{"repo" => repo, "project" => "proj", "agents" => agents}),
-      dir
-    )
-
-    test = self()
-
-    Application.put_env(:workflow, :agents_run, fn _step, work ->
-      send(test, {:agent, self(), work})
-      receive do: (:never -> {%{}, nil})
-    end)
-
-    Application.put_env(:workflow, :manager_run, fn _message, opts ->
-      send(test, {:tools, Workflow.Manager.tools(Workflow.Manager.configured())})
-      {:ok, %{text: "", messages: []}}
-    end)
-
-    on_exit(fn ->
-      Application.delete_env(:workflow, :agents_run)
-      Application.delete_env(:workflow, :manager_run)
-    end)
-
-    Workflow.Manager.tell("go")
-    assert_received {:tools, tools}
-    hand_in = Enum.find(tools, &(&1.name == "hand_in"))
-
-    full = %{
-      "kind" => "story",
-      "id" => "s1",
-      "title" => "Invite a teammate",
-      "workflow" => "team-setup",
-      "story" => "As an account owner I want to invite a teammate.",
-      "rules" => [
-        %{
-          "rule" => "Only an owner may invite.",
-          "scenarios" => [
-            %{"enforce" => true, "happy" => "An owner invites by email and the invite is sent."}
-          ]
-        }
-      ],
-      "questions" => []
-    }
-
-    assert {:ok, _said} = hand_in.execute.(full, %{})
-    assert_receive {:agent, _agent, work}, 5_000
-    assert work["title"] == "Invite a teammate"
-
-    # The work's first commit, on top of the main copy's, holds the story file and its workflow entry.
-    checkout = repo <> "-s1"
-    base = git.(repo, ~w(rev-parse HEAD)) |> String.trim()
-
-    commits =
-      git.(checkout, ["rev-list", "--reverse", "#{base}..HEAD"])
-      |> String.split("\n", trim: true)
-
-    assert [first | _] = commits
-    assert git.(checkout, ["log", "-1", "--format=%s", first]) =~ "story s1:"
-
-    changed =
-      git.(checkout, ["show", "--name-only", "--format=", first])
-      |> String.split("\n", trim: true)
-      |> Enum.sort()
-
-    assert changed == ["proj/stories/s1.yml"]
-
-    yml = git.(checkout, ["show", "#{first}:proj/stories/s1.yml"])
-    assert yml =~ "title: Invite a teammate"
-    assert yml =~ "- rule: Only an owner may invite."
   end
 
   test "issues-leave-a-file: an issue handed in is written to issues/<id>.yml in the main copy, with its title, text and criteria, and committed as a story is",
@@ -1109,6 +1007,9 @@ defmodule Workflow.ManagerTest do
         {"git", ["rev-list" | _]} ->
           {"#{n}\n", 0}
 
+        {"git", ["log" | _]} ->
+          {"", 0}
+
         {"git", ["status" | _]} ->
           {"", 0}
 
@@ -1119,6 +1020,10 @@ defmodule Workflow.ManagerTest do
           {"c#{n}\n", 0}
 
         {"git", ["branch" | _]} ->
+          {"", 0}
+
+        # No story file changed in these checkouts.
+        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
           {"", 0}
 
         {"git", ["merge" | _]} ->
@@ -1305,6 +1210,7 @@ defmodule Workflow.ManagerTest do
         {"git", ["rev-parse", "--abbrev-ref", "HEAD"]} -> {"trunk\n", 0}
         {"git", ["rev-list" | _]} -> {"0\n", 0}
         {"git", ["status" | _]} -> {"", 0}
+        {"git", ["log" | _]} -> {"", 0}
         {"git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]} -> {dir <> "\n", 0}
       end
     end)

@@ -111,7 +111,14 @@ defmodule Workflow.Steps do
   def perform("certify", %{"root" => root} = work, snapshot) do
     case Workflow.Checkout.certify(root, snapshot, work["project"], work["id"]) do
       %{"status" => "passed"} = passed ->
-        Workflow.Checkout.checks(root, work["project"], snapshot.main, work["kind"], passed)
+        Workflow.Checkout.checks(
+          root,
+          work["project"],
+          snapshot.main,
+          work["kind"],
+          passed,
+          work["id"]
+        )
 
       failed ->
         failed

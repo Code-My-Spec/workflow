@@ -9,7 +9,7 @@ defmodule Workflow.Workflows do
   """
 
   # The steps the loop has an implementation for.
-  @known ~w(specify run work fix certify review demo approve promote ci interview answers design queue triage)
+  @known ~w(specify run work fix certify review demo approve promote ci interview answers design queue triage plan)
 
   @doc "The folder the loop's own workflow files are in."
   def dir, do: Application.app_dir(:workflow, "priv/workflows")

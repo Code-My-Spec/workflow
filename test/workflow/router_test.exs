@@ -45,6 +45,10 @@ defmodule Workflow.RouterTest do
         {"git", ["rev-parse", "HEAD"]} ->
           {"c0\n", 0}
 
+        # No story file changed in these checkouts.
+        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
+          {"", 0}
+
         {"git", ["merge" | _]} ->
           {"", 0}
 
@@ -1157,9 +1161,6 @@ defmodule Workflow.RouterTest do
     assert Map.take(work, Map.keys(story.("s1"))) == story.("s1")
     assert File.exists?(Path.join([dir, "works", "s1.json"]))
     assert File.dir?(repo <> "-s1")
-
-    assert File.read!(Path.join([repo <> "-s1", "proj", "stories", "s1.yml"])) =~
-             "title: Invite a teammate"
 
     # The service-run manager's own hand_in answers the same for the same input.
     hand_in =

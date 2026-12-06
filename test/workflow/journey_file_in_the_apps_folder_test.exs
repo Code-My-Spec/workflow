@@ -43,14 +43,4 @@ defmodule Workflow.JourneyFileInTheAppsFolderTest do
     assert Workflow.StoryFile.located(%{"kind" => "journey", "id" => "j2"}, dir) ==
              "stories/j2.yml"
   end
-
-  @tag :tmp_dir
-  test "a journey handed in whole is never written over the app's own file", %{tmp_dir: dir} do
-    File.mkdir_p!(Path.join(dir, ".code_my_spec/journeys"))
-    File.write!(Path.join(dir, ".code_my_spec/journeys/j1.yml"), "slug: j1\n")
-    work = %{"kind" => "journey", "id" => "j1", "stages" => ["One: done"]}
-
-    assert Workflow.StoryFile.located(work, dir) == ".code_my_spec/journeys/j1.yml"
-    assert Workflow.StoryFile.path(work, dir) == "stories/j1.yml"
-  end
 end

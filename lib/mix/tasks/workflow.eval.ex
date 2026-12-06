@@ -10,6 +10,11 @@ defmodule Mix.Tasks.Workflow.Eval do
       mix workflow.eval evals/interview/tool-library --runs 10
       mix workflow.eval path/to/scenario --model claude-sonnet-5-5 --workflow interview
       mix workflow.eval path/to/scenario --chat path/to/the/chat/skill/SKILL.md
+
+  A scenario with an `expect.json` measures the architect instead
+  (`Workflow.Eval.Plan`), with no judge:
+
+      mix workflow.eval evals/plan/unpaid-total --runs 5
   """
   @shortdoc "Measures an interview against a scripted person"
 
@@ -46,10 +51,16 @@ defmodule Mix.Tasks.Workflow.Eval do
       |> Enum.max(fn -> 0 end)
 
     for n <- 1..(opts[:runs] || 1) do
-      run = dir |> Workflow.Eval.run(opts) |> Map.put("run", had + n)
+      # A scenario with an `expect.json` measures the architect's plan instead.
+      eval =
+        if File.exists?(Path.join(dir, "expect.json")),
+          do: Workflow.Eval.Plan,
+          else: Workflow.Eval
+
+      run = dir |> eval.run(opts) |> Map.put("run", had + n)
       path = Path.join(runs, "#{had + n}.json")
       File.write!(path, Jason.encode_to_iodata!(run, pretty: true))
-      Mix.shell().info("#{Workflow.Eval.summary(run)}\n  #{path}\n  #{run["checkout"]}")
+      Mix.shell().info("#{eval.summary(run)}\n  #{path}\n  #{run["checkout"]}")
     end
   end
 end
