@@ -97,6 +97,41 @@ defmodule Workflow.Eval.ArchitectTest do
     assert Enum.any?(findings, &(&1 =~ "sent back by the plan check"))
   end
 
+  test "a build whose agent looked for the plan under the story's short id is found" do
+    lines = [
+      %{
+        "event" => "tool_start",
+        "role" => "coder",
+        "ts" => "2026-12-05T04:48:08Z",
+        "payload" => %{
+          "name" => "bash",
+          "input" => %{"command" => "cat .code_my_spec/plans/7j63sjct.json"}
+        }
+      }
+    ]
+
+    assert %{"plan_misnamed_by" => ["coder"], "plan_read_by" => []} =
+             Workflow.Eval.Architect.build(lines, "the-backlog-is-ranked")
+
+    named =
+      put_in(
+        lines,
+        [Access.at(0), "payload", "input", "command"],
+        "cat .code_my_spec/plans/the-backlog-is-ranked.json"
+      )
+
+    assert %{"plan_misnamed_by" => []} =
+             Workflow.Eval.Architect.build(named, "the-backlog-is-ranked")
+  end
+
+  test "the build briefs name the plan by the work's id, not the id inside the story file" do
+    for kind <- ["story", "journey"] do
+      brief = File.read!(Application.app_dir(:workflow, "priv/workflows/#{kind}.json"))
+      assert brief =~ "plans/<this work's id>.json"
+      assert brief =~ "not the short `id` written inside that file"
+    end
+  end
+
   @tag :tmp_dir
   test "the audit finds a project's plan works and the builds they were for", %{tmp_dir: dir} do
     {_, 0} = System.cmd("git", ~w(init -q), cd: dir)

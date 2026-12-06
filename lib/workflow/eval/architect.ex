@@ -79,7 +79,10 @@ defmodule Workflow.Eval.Architect do
       "ran_check" => Enum.any?(shell, &(&1 =~ @check)),
       "wrote_decision" => Enum.any?(written, &(&1 =~ ~r{architecture/decisions/})),
       "wrote_outside" => Enum.reject(written, &owned?/1),
-      "already_built" => said =~ ~r/already (built|have code|on main|has code|landed)/i,
+      # Wholly built: a plan that names what is left to do is for a build that is owed.
+      "already_built" =>
+        said =~ ~r/already (built|have code|on main|has code|landed)/i and
+          not (said =~ ~r/what is left|is left is|remains to|not (yet )?(met|built)/i),
       "errors" => for(%{"event" => "closing", "payload" => %{"error" => e}} <- lines, e, do: e)
     }
   end
@@ -108,10 +111,21 @@ defmodule Workflow.Eval.Architect do
 
     prompts = for %{"event" => "prompt", "payload" => "" <> text} <- lines, do: text
 
+    # Seen live (2026-12-05): coder and reviewer looked for the plan under the
+    # short id inside the story file, where the plan is named for the work.
+    misnamed =
+      for %{"event" => "tool_start", "role" => role} = line <- lines,
+          [_, name] <-
+            Regex.scan(~r{plans/([\w-]+)\.json}, inspect(line["payload"], limit: :infinity)),
+          name != subject,
+          uniq: true,
+          do: role
+
     %{
       "work" => subject,
       "roles" => lines |> Enum.map(& &1["role"]) |> Enum.uniq() |> Enum.reject(&is_nil/1),
       "plan_read_by" => Map.keys(read),
+      "plan_misnamed_by" => misnamed,
       # The coder read the plan before it changed a file.
       "coder_read_first" =>
         is_binary(read["coder"]) and (first_edit == nil or read["coder"] <= first_edit),
@@ -143,6 +157,8 @@ defmodule Workflow.Eval.Architect do
        "works never read the architect's notes"},
       {count.(builds, &("qa" in &1["roles"] and "qa" not in &1["plan_read_by"])), length(builds),
        "builds had a QA that never read the plan"},
+      {count.(builds, &(&1["plan_misnamed_by"] != [])), length(builds),
+       "builds had an agent look for the plan under another name than the work's id"},
       {count.(builds, &(not &1["coder_read_first"])), length(builds),
        "builds had a coder that changed a file before reading the plan"},
       {count.(builds, &(&1["outside_plan_returns"] > 0)), length(builds),

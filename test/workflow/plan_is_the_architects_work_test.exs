@@ -31,7 +31,7 @@ defmodule Workflow.PlanIsTheArchitectsWorkTest do
     for kind <- ["story", "journey"],
         %{agent: %{brief: brief}, actor: actor} <- Workflow.Workflows.steps!(kind),
         actor in [:qa, :coder, :reviewer] do
-      assert brief =~ ".code_my_spec/plans/<this #{kind}'s id>.json", "#{kind} #{actor}"
+      assert brief =~ ".code_my_spec/plans/<this work's id>.json", "#{kind} #{actor}"
     end
 
     coder = Enum.find(Workflow.Workflows.steps!("story"), &(&1.actor == :coder))
