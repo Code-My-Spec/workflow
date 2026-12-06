@@ -81,6 +81,10 @@ defmodule Workflow.Run do
   @spec uncommitted_note() :: String.t()
   def uncommitted_note, do: @uncommitted
 
+  @doc "How the manager is told a work ended: `<kind> <id>: <how>`; the baseline eval reads it back."
+  @spec notice(String.t(), String.t(), String.t()) :: String.t()
+  def notice(kind, id, how), do: "#{kind} #{id}: #{how}"
+
   @doc "Runs what the system can and answers the step the work is left on, nil when done."
   @spec step(map()) :: Workflow.step() | nil | :none
   def step(work) do
@@ -1378,7 +1382,7 @@ defmodule Workflow.Run do
       do:
         Project.task(fn ->
           with "" <> outcome <- outcome(work, how, manager["hears_every_done"] == true),
-               do: Workflow.Messages.say("manager", "workflow", "#{kind} #{id}: #{how}#{outcome}")
+               do: Workflow.Messages.say("manager", "workflow", notice(kind, id, how) <> outcome)
         end)
   end
 

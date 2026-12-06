@@ -7,9 +7,10 @@ defmodule Workflow.Eval.Baseline do
   results file (`<id>.json`) and the conversation files beside them
   (`conversations/<name>.jsonl`). From the results it counts, per kind of
   work, how works ended and what it took to land them; from the conversations,
-  per step, how the agent runs went. A finished work's conversation used to be
-  deleted, so a work without one is counted as having no transcript, never as
-  zero runs.
+  per step, how the agent runs went; from the manager's, whether its runs were
+  needed: runs per landed work, prompts that repeat, and what caused them. A
+  finished work's conversation used to be deleted, so a work without one is
+  counted as having no transcript, never as zero runs.
 
   Each count is a plain function over decoded maps, so it can be tested on
   small invented fixtures.
@@ -66,6 +67,7 @@ defmodule Workflow.Eval.Baseline do
       "repo" => repo,
       "kinds" => kinds(works),
       "steps" => steps(runs),
+      "manager" => manager_load(runs, Enum.map(works, &elem(&1, 1))),
       "transcripts" => %{
         "had" => Enum.count(works, fn {id, _work} -> id in names end),
         "of" => length(works)
@@ -268,6 +270,7 @@ defmodule Workflow.Eval.Baseline do
       "work" => line["work"],
       "step" => line["step"] || line["role"] || "?",
       "at" => line["ts"],
+      "prompt" => said(line["payload"]),
       "nudged" =>
         is_binary(line["payload"]) and line["payload"] =~ Workflow.Run.uncommitted_note(),
       "status" => "unclosed",
@@ -321,6 +324,112 @@ defmodule Workflow.Eval.Baseline do
     }
   end
 
+  # The prompt's own words: the ledger rows the manager is shown first are not
+  # what caused the run, and change from one run to the next.
+  defp said("" <> prompt) do
+    case String.split(prompt, Workflow.Manager.news_heading(), parts: 2) do
+      ["", rows] -> rows |> String.split(")\n\n", parts: 2) |> List.last()
+      _no_rows -> prompt
+    end
+  end
+
+  defp said(_other), do: ""
+
+  ## Manager load
+
+  # The server's stall alert is written in the server (its stall check), not in
+  # this repository, so its opening is the one cause kept here as text.
+  @alert "The server sees "
+
+  @doc """
+  The manager's load in one project: its runs, the works landed in the same
+  window, how many runs repeat an earlier prompt, and what caused them.
+  """
+  @spec manager_load([map()], [map()]) :: map()
+  def manager_load(runs, works) do
+    prompts =
+      runs
+      |> Enum.filter(&(&1["step"] == "manager"))
+      |> Enum.sort_by(& &1["at"])
+      |> Enum.map(& &1["prompt"])
+
+    landed = Enum.count(works, &(outcome(&1) == "landed"))
+
+    {most, times} =
+      prompts |> Enum.frequencies_by(&normal/1) |> Enum.max_by(&elem(&1, 1), fn -> {nil, 0} end)
+
+    %{
+      "runs" => length(prompts),
+      "landed" => landed,
+      "runs_per_landed" => if(landed > 0, do: Float.round(length(prompts) / landed, 1)),
+      "repeated" => repeated(prompts),
+      "by_cause" => Enum.frequencies_by(prompts, &cause/1),
+      "most_repeated" => %{"count" => times, "prompt" => most && String.slice(most, 0, 80)}
+    }
+  end
+
+  @doc """
+  A prompt with every time, number and hex id (7 or more characters) as `#`,
+  so the same alert about the same work reads the same however long it has
+  waited. A word with letters in it, as a work named `i2`, is kept: it
+  tells one work from another.
+  """
+  @spec normal(String.t()) :: String.t()
+  def normal(prompt) do
+    prompt
+    |> String.replace(~r/\d{4}-\d\d-\d\dT[\d:.]+Z?/, "#")
+    |> String.replace(~r/[A-Za-z0-9]+/, &number_or_id/1)
+  end
+
+  defp number_or_id(word) do
+    if word =~ ~r/\A\d+\z/ or (word =~ ~r/\A[0-9a-f]{7,}\z/ and word =~ ~r/\d/),
+      do: "#",
+      else: word
+  end
+
+  @doc "How many of `prompts`, in order, repeat an earlier one once normalised."
+  @spec repeated([String.t()]) :: non_neg_integer()
+  def repeated(prompts) do
+    {count, _seen} =
+      Enum.reduce(prompts, {0, MapSet.new()}, fn prompt, {count, seen} ->
+        key = normal(prompt)
+        {if(key in seen, do: count + 1, else: count), MapSet.put(seen, key)}
+      end)
+
+    count
+  end
+
+  @doc """
+  Who caused a manager run, from its prompt's opening: the server's stall
+  `alert`, the loop's `notice` that a work ended, a `message` from another
+  party (the server's stamped line), else `other`. A person's chat through
+  ask_manager is their words as they are, with no opening of its own, so it
+  is counted in `other`.
+  """
+  @spec cause(String.t()) :: String.t()
+  def cause(prompt) do
+    cond do
+      String.starts_with?(prompt, @alert) -> "alert"
+      String.starts_with?(prompt, stamp()) -> "message"
+      prompt =~ notice() -> "notice"
+      true -> "other"
+    end
+  end
+
+  # What every stamped message begins with, up to its id.
+  defp stamp, do: %{"id" => <<0>>} |> Workflow.Messages.stamped() |> String.split(<<0>>) |> hd()
+
+  # `<kind> <id>: `, read from the loop's own notice with its parts as patterns.
+  defp notice do
+    pattern =
+      Workflow.Run.notice("KIND", "ID", "")
+      |> Regex.escape()
+      |> String.replace("KIND", "[a-z][a-z-]*")
+      |> String.replace("ID", "[^\\s:]+")
+
+    Regex.compile!("\\A" <> pattern)
+  end
+
   @doc "The middle of `numbers`, the mean of the middle two for an even count; nil for none."
   @spec median([number()]) :: number() | nil
   def median([]), do: nil
@@ -336,7 +445,7 @@ defmodule Workflow.Eval.Baseline do
 
   ## Printing
 
-  @doc "The scorecard as a person reads it: two markdown tables and the transcript lines."
+  @doc "The scorecard as a person reads it: three markdown tables and the transcript lines."
   @spec print(map()) :: String.t()
   def print(%{"projects" => projects}) do
     kinds =
@@ -360,6 +469,12 @@ defmodule Workflow.Eval.Baseline do
         [project["project"], row["step"], row["runs"], row["turns_median"]] ++
           [not_completed(row["not_completed"]), row["tool_calls_median"]] ++
           [ratio(row["tool_errors"], row["tool_results"]), row["nudged"]]
+      end
+
+    load =
+      for %{"manager" => load} = project <- projects do
+        [project["project"], load["runs"], load["landed"], one_decimal(load["runs_per_landed"])] ++
+          [ratio(load["repeated"], load["runs"]), causes(load["by_cause"])]
       end
 
     transcripts =
@@ -388,6 +503,12 @@ defmodule Workflow.Eval.Baseline do
             ],
           steps
         ),
+        "\n## Manager load\n",
+        table(
+          ["project", "manager runs", "works landed", "runs per landed work"] ++
+            ["repeated prompts", "by cause"],
+          load
+        ),
         "" | transcripts
       ],
       "\n"
@@ -411,6 +532,17 @@ defmodule Workflow.Eval.Baseline do
 
   defp ratio(_part, 0), do: nil
   defp ratio(part, whole), do: "#{part}/#{whole}"
+
+  defp one_decimal(nil), do: nil
+  defp one_decimal(number), do: :erlang.float_to_binary(number, decimals: 1)
+
+  defp causes(by_cause) when by_cause == %{}, do: nil
+
+  defp causes(by_cause) do
+    ~w(alert notice message other)
+    |> Enum.filter(&by_cause[&1])
+    |> Enum.map_join(", ", &"#{&1} #{by_cause[&1]}")
+  end
 
   defp not_completed(by_status) when by_status == %{}, do: 0
 

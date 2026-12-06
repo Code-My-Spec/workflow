@@ -237,4 +237,83 @@ defmodule Workflow.Eval.BaselineTest do
 
     assert Baseline.repos(dir) == ["/repos/one", "/repos/two"]
   end
+
+  defp manager_runs(prompts) do
+    prompts
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {prompt, n} ->
+      at = "2026-03-02T10:#{String.pad_leading(to_string(n), 2, "0")}:00Z"
+      manager = %{"ts" => at, "work" => nil, "step" => nil, "role" => "manager"}
+
+      [
+        Map.merge(manager, %{"event" => "prompt", "payload" => prompt}),
+        Map.merge(manager, %{"event" => "closing", "payload" => %{"status" => "completed"}})
+      ]
+    end)
+    |> Baseline.runs()
+  end
+
+  defp alert(work, minutes),
+    do:
+      "The server sees issue #{work} stalled: nothing for #{minutes} minutes at 3f9a2c1d. Look at it."
+
+  test "a prompt repeats across differing numbers, not across different works" do
+    load =
+      manager_runs([
+        alert("i1", 47),
+        alert("i2", 47),
+        alert("i1", 48),
+        Workflow.Manager.news_heading() <>
+          "- [note] a row (me, 2026-03-01, id 9)\n\n" <> alert("i1", 49)
+      ])
+      |> Baseline.manager_load([])
+
+    assert %{"runs" => 4, "repeated" => 2, "landed" => 0, "runs_per_landed" => nil} = load
+    assert load["most_repeated"]["count"] == 3
+    assert load["most_repeated"]["prompt"] =~ "issue i1 stalled: nothing for # minutes at #."
+
+    assert Baseline.print(%{"projects" => [project_with(load)]}) =~
+             "| shop | 4 | 0 | - | 2/4 | alert 4 |"
+  end
+
+  test "runs per landed work, to one decimal" do
+    landed = %{@a => %{"promote" => %{"status" => "promoted"}}}
+
+    load =
+      Baseline.manager_load(manager_runs(["a", "b", "c", "d"]), [landed, landed, landed, %{}])
+
+    assert %{"landed" => 3, "runs_per_landed" => 1.3} = load
+    assert Baseline.print(%{"projects" => [project_with(load)]}) =~ "| shop | 4 | 3 | 1.3 |"
+  end
+
+  test "each run's cause is read from its prompt's opening" do
+    message =
+      Workflow.Messages.stamped(%{"id" => "m1", "from" => "support", "text" => "Hello."})
+
+    prompts = [
+      alert("i1", 5),
+      Workflow.Run.notice("issue", "i1", "done"),
+      Workflow.Run.notice("page-design", "home-page", "stopped at work: stuck"),
+      message,
+      "Why did i1 stop?"
+    ]
+
+    assert Enum.map(prompts, &Baseline.cause/1) == ~w(alert notice notice message other)
+
+    load = Baseline.manager_load(manager_runs(prompts), [])
+    assert load["by_cause"] == %{"alert" => 1, "notice" => 2, "message" => 1, "other" => 1}
+
+    assert Baseline.print(%{"projects" => [project_with(load)]}) =~
+             "alert 1, notice 2, message 1, other 1"
+  end
+
+  defp project_with(load) do
+    %{
+      "project" => "shop",
+      "kinds" => [],
+      "steps" => [],
+      "manager" => load,
+      "transcripts" => %{"had" => 0, "of" => 0}
+    }
+  end
 end

@@ -328,13 +328,19 @@ defmodule Workflow.Manager do
   # The ids of the open rows the manager did not write itself.
   defp others(rows), do: for(%{"id" => id} = row <- rows, row["author"] != "manager", do: id)
 
+  @news "Added to your ledger since you last read it:\n"
+
+  @doc "The heading of the ledger rows put before a manager prompt; the baseline eval strips them."
+  @spec news_heading() :: String.t()
+  def news_heading, do: @news
+
   defp news(rows, shown) do
     case Enum.filter(rows, &(&1["author"] != "manager" and &1["id"] not in shown)) do
       [] ->
         ""
 
       new ->
-        "Added to your ledger since you last read it:\n" <> Enum.map_join(new, "", &row/1) <> "\n"
+        @news <> Enum.map_join(new, "", &row/1) <> "\n"
     end
   end
 

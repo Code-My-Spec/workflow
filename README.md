@@ -210,6 +210,10 @@ leaving changes uncommitted. A finished work's conversation used to be
 deleted, so it says how many works had a transcript rather than count the rest
 as zero.
 
+A third table, manager load, says whether the manager's runs were needed: runs
+per landed work, prompts that repeat an earlier one once numbers and ids are
+set aside, and what caused each run (a stall alert, a notice, a message, other).
+
 ## License
 
 Apache License 2.0. See `LICENSE`.
