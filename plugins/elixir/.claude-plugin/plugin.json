@@ -1,0 +1,5 @@
+{
+  "name": "elixir",
+  "description": "Elixir for the CodeMySpec loop: mix, ExUnit, credo, outside HTTP calls with Req and their cassettes.",
+  "version": "0.3.0"
+}

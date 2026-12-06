@@ -1,0 +1,12 @@
+#!/usr/bin/env elixir
+# Whether <environment>'s Hetzner object-storage bucket exists and its keys
+# reach it. Reads only.
+#
+#   probe <environment> bucket=<name> [location=<location>]
+#
+# Calls Hetzner itself with HETZNER_STORAGE_ACCESS_KEY_ID and
+# HETZNER_STORAGE_SECRET_ACCESS_KEY from the environment, and never prints
+# them. One JSON event per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/storage.exs", __DIR__)
+Devops.Storage.run(:probe, System.argv())

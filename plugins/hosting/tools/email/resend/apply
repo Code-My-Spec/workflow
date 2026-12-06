@@ -1,0 +1,12 @@
+#!/usr/bin/env elixir
+# Makes <environment>'s sending domain exist in Resend, asking Resend to verify
+# it when it is not verified yet. Idempotent: a domain already there is not
+# created again.
+#
+#   apply <environment> zone=<zone> | domain=<name> [region=<region>]
+#
+# Calls Resend itself with RESEND_API_KEY from the environment, and never
+# prints it. One JSON event per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/email.exs", __DIR__)
+Devops.Email.run(:apply, System.argv())
