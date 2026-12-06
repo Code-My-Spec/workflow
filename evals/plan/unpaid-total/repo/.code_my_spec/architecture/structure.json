@@ -1,0 +1,9 @@
+{
+  "existing_violations": "block",
+  "acyclic": true,
+  "modules": [
+    {"name": "Shop.Accounts", "namespaces": ["Shop.Accounts"], "exports": ["Shop.Accounts", "Shop.Accounts.Member"]},
+    {"name": "Shop.Billing", "namespaces": ["Shop.Billing"], "exports": ["Shop.Billing"], "may_depend_on": ["Shop.Accounts"]},
+    {"name": "ShopWeb", "namespaces": ["ShopWeb"], "exports": ["ShopWeb.*"], "may_depend_on": ["Shop.Accounts", "Shop.Billing"]}
+  ]
+}

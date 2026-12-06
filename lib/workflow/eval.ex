@@ -615,8 +615,9 @@ defmodule Workflow.Eval do
     end
   end
 
-  # The scenario's project, in a folder of its own, committed and tagged `fixture`.
-  defp fixture(dir) do
+  @doc "The scenario's project, in a folder of its own, committed and tagged `fixture`."
+  @spec fixture(String.t()) :: String.t()
+  def fixture(dir) do
     root = scratch()
 
     case File.read(Path.join(dir, "source")) do

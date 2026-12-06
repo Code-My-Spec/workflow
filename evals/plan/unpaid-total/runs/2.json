@@ -1,0 +1,57 @@
+{
+  "at": "2026-12-06T02:33:48.808137Z",
+  "checkout": "/var/folders/3j/35g_3wbj1dd_mhn49jxvdlcw0000gn/T/workflow-eval-1122-1796524389",
+  "ended": "ended",
+  "loop": "b054f0f",
+  "metrics": {
+    "plan_committed": true,
+    "structure_as_expected": true,
+    "touches_extra": [],
+    "touches_missing": [],
+    "unplaced": [],
+    "wrote_outside": []
+  },
+  "model": "claude-opus-5-5",
+  "plan": {
+    "approach": "Add Shop.Billing.unpaid_total(member), which sums the amount of the member's invoices whose paid_at is nil in one query and returns a Decimal (Decimal 0 when there are none). ShopWeb.AccountLive assigns it at mount and renders \"You owe <total>\" with two decimals, or \"You owe nothing\" when the total is zero; the wording lives only in ShopWeb. Shop.Accounts is not changed: it knows nothing of what members owe, and Billing already depends on it, so the reverse would be a cycle. Note: the story file's own id (k3v9q2mx) differs from the id this work names; the plan uses the work's id.",
+    "decisions": [],
+    "interfaces": [
+      {
+        "add": "Shop.Billing.unpaid_total(%Shop.Accounts.Member{}) :: Decimal.t()",
+        "module": "Shop.Billing"
+      }
+    ],
+    "out_of_scope": [
+      "listing the invoices on the account page",
+      "currency symbols or locale-specific number formatting",
+      "adding billing data to Shop.Accounts.profile/1",
+      "paying invoices"
+    ],
+    "per_criterion": [
+      {
+        "id": "s4t8w1bz",
+        "test_level": "LiveView test of ShopWeb.AccountLive, with a Shop.Billing context test of unpaid_total for the sum",
+        "where": "ShopWeb"
+      },
+      {
+        "id": "s9d3f6ky",
+        "test_level": "LiveView test of ShopWeb.AccountLive",
+        "where": "ShopWeb"
+      }
+    ],
+    "touches": [
+      "Shop.Billing",
+      "ShopWeb"
+    ]
+  },
+  "run": 2,
+  "scenario": "unpaid-total",
+  "seconds": 40,
+  "written": {
+    "committed": [
+      ".code_my_spec/architecture/notes.md",
+      ".code_my_spec/plans/account-page-shows-unpaid-total.json"
+    ],
+    "uncommitted": []
+  }
+}

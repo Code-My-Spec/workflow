@@ -1,0 +1,15 @@
+id: k3v9q2mx
+title: The account page shows what a member owes
+story: As a member I want my account page to show the total of my unpaid invoices so that I know what I owe.
+rules:
+  - rule: The account page shows the total of the member's unpaid invoices.
+    id: r7n2c5ha
+    scenarios:
+      - happy_path: A member with two unpaid invoices of 20.00 and 5.50 sees "You owe 25.50" on their account page.
+        enforce: "true"
+        id: s4t8w1bz
+      - happy_path: A member with no unpaid invoice sees "You owe nothing".
+        enforce: "true"
+        id: s9d3f6ky
+      - failure_path: A paid invoice is not counted.
+        id: s2h7j4pn
