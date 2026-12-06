@@ -1,0 +1,31 @@
+#!/bin/sh
+# Run migrations, decrypting the environment first exactly as bin/server does,
+# with the same DATABASE_URL precedence: the container's wins over the file's.
+set -eu
+cd -P -- "$(dirname -- "$0")"
+
+ENV_FILE="../envs/${APP_ENV:-prod}.enc.env"
+
+if [ -n "${SOPS_AGE_KEY:-}" ] && [ -z "${CMS_ENV_DECRYPTED:-}" ]; then
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "migrate: SOPS_AGE_KEY is set but this image has no $ENV_FILE" >&2
+    exit 1
+  fi
+
+  CMS_GIVEN_DATABASE_URL="${DATABASE_URL:-}"
+  CMS_ENV_DECRYPTED=1
+  export CMS_GIVEN_DATABASE_URL CMS_ENV_DECRYPTED
+  exec sops exec-env "$ENV_FILE" ./migrate
+fi
+
+if [ -n "${CMS_GIVEN_DATABASE_URL:-}" ]; then
+  DATABASE_URL="$CMS_GIVEN_DATABASE_URL"
+fi
+
+# Hosting writes the address with Ecto's scheme; this app's driver wants postgres://.
+case "${DATABASE_URL:-}" in
+  ecto://*) DATABASE_URL="postgres://${DATABASE_URL#ecto://}" ;;
+esac
+export DATABASE_URL
+
+exec ./__app__ migrate
