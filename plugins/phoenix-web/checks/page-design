@@ -1,0 +1,14 @@
+#!/bin/sh
+# The design pass's template check, run by the loop in the work's checkout once
+# the project's certify passed: every page file the pass names in a
+# `Design-Pass: <path>` trailer of its commits is checked (template_check.sh).
+# Prints what it found and exits 1 (xargs alone exits 123 on Linux); a pass that names no page is red too.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+main="${WORKFLOW_MAIN:-main}"
+pages=$(git log "$main..HEAD" --format=%B | sed -n 's/^Design-Pass: //p' | sort -u)
+if [ -z "$pages" ]; then
+  echo "the page's file is not named: commit with a \`Design-Pass: <path of the page's file>\` trailer"
+  exit 1
+fi
+printf '%s\n' "$pages" | tr '\n' '\0' | xargs -0 sh "$here/../skills/design/template_check.sh" || exit 1

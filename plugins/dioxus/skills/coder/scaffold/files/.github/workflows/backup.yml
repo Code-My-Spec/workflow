@@ -1,0 +1,26 @@
+# Backs up one environment of this app's database: nightly for prod, and when
+# CodeMySpec's environments page dispatches it. Published by the CodeMySpec
+# hosting plugin; copy it to .github/workflows/. The work is CodeMySpec's
+# reusable backup workflow, pinned to workflows-v1 (publish-workflows.yml
+# moves it).
+name: backup
+run-name: backup ${{ inputs.environment || 'prod' }}
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to back up (its Kamal destination)
+        required: true
+        type: string
+        default: prod
+  schedule:
+    - cron: "17 3 * * *"
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  backup:
+    uses: Code-My-Spec/code_my_spec/.github/workflows/backup.yml@workflows-v1
+    with:
+      environment: ${{ inputs.environment || 'prod' }}
+    secrets: inherit
