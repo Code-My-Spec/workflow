@@ -169,4 +169,43 @@ defmodule Workflow.AWorkAlreadyOnMainIsDoneNotSentBackTest do
     commit(main, "other.txt", "x\n", "issue i2: something else")
     assert Workflow.Checkout.on_main(root, "main") == nil
   end
+
+  test "a work whose coder committed a change and reverted it is not taken for landed by what main took meanwhile",
+       %{main: main, root: root, work: work} do
+    commit(root, "fix.txt", "a wrong fix\n", "issue i1: a fix")
+    test = self()
+
+    # Review fails it; the coder reverts its change, and main takes another work's
+    # change to the same file. The branch now comes to nothing.
+    agents(fn step, _work ->
+      send(test, {:agent, step.name})
+
+      case step.name do
+        "review" ->
+          {%{"status" => "fail", "note" => "this does not fix it"}, nil}
+
+        "fix" ->
+          if git(root, ~w(log --oneline main..HEAD)) =~ "revert" do
+            {%{}, nil}
+          else
+            commit(root, "fix.txt", "broken\n", "issue i1: revert the fix")
+            commit(main, "fix.txt", "broken\nand more\n", "issue i2: something else")
+            {%{}, nil}
+          end
+      end
+    end)
+
+    assert Workflow.Checkout.on_main(root, "main") == nil
+
+    capture_log(fn ->
+      Workflow.Run.start(work)
+      Workflow.Settled.idle()
+    end)
+
+    assert Workflow.Checkout.on_main(root, "main") == nil
+    refute_received {:manager_told, "issue i1: done: already on main" <> _}
+
+    assert %{"reason" => "waiting on its owner: sent back 3 times with nothing changed" <> _} =
+             Workflow.Run.stopped(work)
+  end
 end
