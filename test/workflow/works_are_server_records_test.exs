@@ -386,6 +386,57 @@ defmodule Workflow.WorksAreServerRecordsTest do
     stop(main)
   end
 
+  # John, 2026-12-05: "you should have queuing and direct execution on workflow".
+  test "direct execution: a triage the server pushes as run starts at once with every slot taken, and holds none",
+       %{main: main} do
+    test = self()
+    Application.put_env(:workflow, :manager, Map.put(Workflow.Manager.configured(), "cap", 1))
+
+    triage =
+      record(%{
+        "id" => "triage-1",
+        "kind" => "triage",
+        "workflow" => "triage",
+        "subject" => %{"text" => "Triage the incoming issues."},
+        "direct" => true
+      })
+
+    server([record(%{"claimed_by" => "loop-p1", "status" => "running"}), triage])
+
+    Application.put_env(:workflow, :agents_run, fn step, work ->
+      send(test, {:ran, step.name, work})
+      Process.sleep(:infinity)
+    end)
+
+    capture_log(fn ->
+      # The one slot is taken by a build.
+      assert Workflow.Works.recover() == :ok
+      assert_receive {:ran, _step, %{"id" => "i1"}}, 10_000
+      refute Workflow.Run.slot?()
+
+      assert Workflow.Works.direct(triage) == :ok
+      assert_receive {:ran, "triage", %{"id" => "triage-1"} = work}, 10_000
+      assert work["text"] == "Triage the incoming issues."
+
+      # Sent again (a second loop joined): the one running is left alone.
+      assert Workflow.Works.direct(triage) == :ok
+      refute_receive {:ran, "triage", _work}, 300
+    end)
+
+    assert_received {:server, "claim", %{"work" => "triage-1"}}
+    refute_received {:server, "claim", %{"work" => "triage-1"}}
+
+    # It holds no slot: only the build counts.
+    assert Workflow.Run.running() == 1
+    assert length(Workflow.Run.story_works()) == 2
+
+    capture_log(fn ->
+      Workflow.Run.cancel(%{"kind" => "triage", "id" => "triage-1", "repo" => main})
+    end)
+
+    stop(main)
+  end
+
   test "a restart recovers no more claimed works than the machine has slots; the rest wait for one",
        %{main: main} do
     test = self()

@@ -825,7 +825,8 @@ defmodule Workflow.Checkout do
   change none. Seen live: three works sent back eight times each by review, other
   works having landed the same features. `%{main: sha, by: "<sha> <subject>"}`,
   `by` the main commit that last touched what the branch changed; nil otherwise,
-  for a branch that did nothing yet, one that conflicts, or one unread.
+  for a branch that did nothing yet, one whose own commits undo each other, one
+  that conflicts, or one unread.
   """
   @spec on_main(String.t(), String.t(), [String.t()]) :: %{main: String.t(), by: String.t()} | nil
   def on_main(root, main, except \\ []) do
@@ -836,11 +837,33 @@ defmodule Workflow.Checkout do
          [tree | _] <- String.split(merged, "\n"),
          {:ok, left} <- git(root, ["diff", "--name-only", main, tree]),
          [] <- String.split(left, "\n", trim: true) -- except,
+         true <- Enum.any?(paths, &changed_by_branch?(root, main, &1)),
          {:ok, sha} <- git(root, ["rev-parse", "--short", main]),
          {:ok, by} <- git(root, ["log", "-1", "--format=%h %s", main, "--" | paths]) do
       %{main: sha, by: by}
     else
       _not_on_main -> nil
+    end
+  end
+
+  # Whether the branch's own commits left `path` other than they found it. Seen
+  # live: a coder committed a change and reverted it, the branch came to nothing,
+  # and it was closed as landed by an unrelated commit on main.
+  defp changed_by_branch?(root, main, path) do
+    with {:ok, own} <-
+           git(root, ["log", "--no-merges", "--format=%H", "#{main}..HEAD", "--", path]),
+         [last | _] = commits <- String.split(own, "\n", trim: true) do
+      blob(root, "#{List.last(commits)}^:#{path}") != blob(root, "#{last}:#{path}")
+    else
+      _unread -> false
+    end
+  end
+
+  # The file's content id at a commit, nil where it is not there.
+  defp blob(root, spec) do
+    case git(root, ["rev-parse", "--verify", "--quiet", spec]) do
+      {:ok, id} when id != "" -> id
+      _absent -> nil
     end
   end
 

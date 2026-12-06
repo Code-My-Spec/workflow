@@ -161,6 +161,13 @@ defmodule Workflow.Server do
     {:ok, socket}
   end
 
+  # A work the server starts outside the queue (a triage): run directly.
+  def handle_message(_topic, "run", %{"id" => "" <> id, "kind" => "" <> _} = record, socket) do
+    Logger.info("[Workflow.Server] run #{id}")
+    Workflow.Project.task(fn -> Workflow.Works.direct(record) end)
+    {:ok, socket}
+  end
+
   # One from the server's message store; its handling may run an agent's turn.
   def handle_message(_topic, "message", %{"id" => id} = message, socket) do
     Logger.info("[Workflow.Server] message #{id} to #{message["to"]}")

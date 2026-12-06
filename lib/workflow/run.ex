@@ -619,9 +619,8 @@ defmodule Workflow.Run do
   defp merged(%{"kind" => kind, "id" => id, "root" => root} = work) do
     with %{commits: 0, dirty?: false} = snapshot <- Checkout.snapshot(root, id),
          true <- at_ci?(kind, work) or Checkout.landed?(work["repo"], kind, id),
-         # A kind with no coder (an interview) has no ci to answer to: it walks on as it is.
-         %{} = coder <-
-           Enum.find(Workflow.Template.steps(template(kind)), &(&1.actor == :coder)) do
+         # A kind with no ci to answer to (an interview) walks on as it is.
+         %{} = coder <- repairer(Workflow.Template.steps(template(kind))) do
       case Workflow.Parts.ci(snapshot, coder.name) do
         :done -> {:landed, nil}
         {:to, _back, %{note: note}} -> {:landed, agent_step(coder, note) |> Map.put(:back, true)}
@@ -633,6 +632,18 @@ defmodule Workflow.Run do
   end
 
   defp merged(_no_root), do: nil
+
+  # Who a red ci goes back to: the kind's coder, else the step its ci names.
+  # Seen live (2026-12-05): a plan has no coder, so one that had landed and
+  # waited on ci was not found landed at a restart, and the architect was asked
+  # to plan it again.
+  @doc false
+  @spec repairer([Workflow.step()]) :: Workflow.step() | nil
+  def repairer(steps) do
+    Enum.find(steps, &(&1.actor == :coder)) ||
+      with %{on: %{"red" => back}} <- Enum.find(steps, &(&1.name == "ci")),
+           do: Enum.find(steps, &(&1.name == back))
+  end
 
   defp at_ci?(kind, work) do
     template = template(kind)
@@ -1220,10 +1231,12 @@ defmodule Workflow.Run do
 
   @doc """
   How many works hold a slot: those in flight, but those parked, waiting on
-  their ci event. A work waiting on its owner is not in flight at all.
+  their ci event, and those run directly (`Workflow.Works.direct/1`), which
+  change no code. A work waiting on its owner is not in flight at all.
   """
   @spec running(String.t()) :: non_neg_integer()
-  def running(dir \\ works_dir()), do: Enum.count(read_works(dir), &(&1["parked"] != true))
+  def running(dir \\ works_dir()),
+    do: Enum.count(read_works(dir), &(&1["parked"] != true and &1["direct"] != true))
 
   @doc """
   Whether a slot is free on the machine, under the cap its projects share
