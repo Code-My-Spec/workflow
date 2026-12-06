@@ -1,0 +1,11 @@
+[application]
+
+[web.app]
+title = "__title__"
+
+[web.resource]
+style = []
+script = []
+
+[web.resource.dev]
+script = []

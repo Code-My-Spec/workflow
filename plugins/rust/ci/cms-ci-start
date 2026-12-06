@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# What a CI job runs first in this image: its own Postgres, up and answering.
+set -euo pipefail
+service postgresql start >/dev/null
+for _ in $(seq 1 30); do
+  pg_isready -q -h localhost && exit 0
+  sleep 1
+done
+echo "cms-ci-start: Postgres did not come up" >&2
+exit 1
