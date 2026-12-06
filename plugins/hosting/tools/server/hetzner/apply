@@ -1,0 +1,14 @@
+#!/usr/bin/env elixir
+# Creates <environment>'s Hetzner box when it is missing; a no-op when it
+# matches its spec. Never deletes or resizes a box: on a mismatch it reports
+# the mismatch and stops.
+#
+#   apply <environment> name=<server> type=<server type> location=<location>
+#         [ipv4=<address>] [image=<image>] [ssh_keys=<name,name>]
+#
+# Calls Hetzner itself with HETZNER_API_TOKEN, from envs/<environment>.enc.env
+# through sops, and never prints it. Writes a CTRF JSON result. One JSON event
+# per line; exit 0 pass, 1 fail, 2 usage.
+
+Code.require_file("../../../lib/server.exs", __DIR__)
+Devops.Server.run(:apply, System.argv())

@@ -1,0 +1,45 @@
+#!/bin/sh
+# Start the app, decrypting the environment first wherever the deploy carries
+# an age key: the image holds envs/<env>.enc.env and the container holds one
+# secret, SOPS_AGE_KEY. Where no key is set, the app starts on the environment
+# it was given.
+#
+# DATABASE_URL precedence: one the container is given (the box's provisioning
+# writes the app's own role and database there) wins over the one in
+# envs/<env>.enc.env, which is used only when the container has none.
+set -eu
+cd -P -- "$(dirname -- "$0")"
+
+ENV_FILE="../envs/${APP_ENV:-prod}.enc.env"
+
+if [ -n "${SOPS_AGE_KEY:-}" ] && [ -z "${CMS_ENV_DECRYPTED:-}" ]; then
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "server: SOPS_AGE_KEY is set but this image has no $ENV_FILE" >&2
+    exit 1
+  fi
+
+  CMS_GIVEN_DATABASE_URL="${DATABASE_URL:-}"
+  CMS_ENV_DECRYPTED=1
+  export CMS_GIVEN_DATABASE_URL CMS_ENV_DECRYPTED
+  exec sops exec-env "$ENV_FILE" ./server
+fi
+
+if [ -n "${CMS_GIVEN_DATABASE_URL:-}" ]; then
+  DATABASE_URL="$CMS_GIVEN_DATABASE_URL"
+fi
+
+# Hosting writes the address with Ecto's scheme; this app's driver wants postgres://.
+case "${DATABASE_URL:-}" in
+  ecto://*) DATABASE_URL="postgres://${DATABASE_URL#ecto://}" ;;
+esac
+
+# The app listens on IP and PORT, and serves the browser's files from here.
+IP=0.0.0.0
+PORT="${PORT:-4000}"
+DIOXUS_PUBLIC_PATH="$(cd .. && pwd)/public"
+export DATABASE_URL IP PORT DIOXUS_PUBLIC_PATH
+
+# The app migrates as it starts: a first deploy would otherwise boot on an
+# empty database, and a failed migration stops the start. `exec` so the app
+# replaces the shell and hears the stop signal.
+exec ./__app__

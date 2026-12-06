@@ -1,0 +1,15 @@
+# A survey owes the project's first structure file: it is there, it names at
+# least one module, and it reads. The project's own certify, which ran before
+# this, held the code to it.
+set -eu
+structure=".code_my_spec/architecture/structure.json"
+[ -f "$structure" ] || { echo "This survey owes $structure and it is not there. Write it, and commit."; exit 1; }
+git diff --quiet HEAD -- "$structure" || { echo "$structure is not committed."; exit 1; }
+# With no references, only the file itself is judged (`invalid-structure`).
+echo '[]' | "$CODEMYSPEC_PLUGIN_CORE/bin/structure" check --references - || exit 1
+python3 - "$structure" <<'PY'
+import json, sys
+modules = json.load(open(sys.argv[1])).get("modules") or []
+if not modules:
+    sys.exit("The structure file names no module. Name the project's modules, and commit.")
+PY
