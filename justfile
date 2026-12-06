@@ -35,6 +35,9 @@ package app="":
     @# The tarball is public: personal paths, emails (but example.com and its subdomains, yourdomain placeholders and Resend's public resend.dev test addresses; kamal-proxy's own /home/kamal-proxy on a server) and key-shaped values in what it would carry stop the build, each named by file and line.
     @found=$(grep -rnoIE -e '/(Users|Volumes|home)/[^ )`"]*' -e '~/(Documents|Desktop|Downloads|github|Projects|src|code|dev)/[^ )`"]*' -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -e '(sk-[A-Za-z0-9]{16,}|sk_(live|test)_[A-Za-z0-9]+|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]+|whsec_[A-Za-z0-9+/=]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY)' "{{app}}/plugins/core" "{{app}}/plugins/hosting" "{{app}}/plugins/elixir" "{{app}}/plugins/phoenix-web" "{{app}}/plugins/phoenix-contexts" "{{app}}/plugins/ash" "{{app}}/plugins/rust" "{{app}}/plugins/dioxus" "{{app}}/plugins/claude/directory/skills/interview/SKILL.md" | grep -vE '@(([A-Za-z0-9-]+\.)*example\.(com|org|net)|yourdomain\.[a-z]+|resend\.dev)$' | grep -vE ':/home/kamal-proxy/'); if [ -n "$found" ]; then echo "just package: these would ship in the public tarball; clean them in the app repository, then build again:" >&2; echo "$found" >&2; exit 1; fi
     MIX_ENV=prod mix deps.get
+    # A release built here before leaves its own version of each library behind,
+    # and `--overwrite` keeps them: 3.0.66 shipped five copies of the loop.
+    rm -rf _build/prod/rel/workflow
     MIX_ENV=prod mix release --overwrite
     rm -rf _build/prod/rel/workflow/plugin _build/prod/rel/workflow/plugins _build/prod/rel/workflow/instructions.md
     mkdir -p _build/prod/rel/workflow/plugins

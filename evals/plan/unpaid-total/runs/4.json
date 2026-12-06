@@ -1,0 +1,56 @@
+{
+  "at": "2026-12-06T03:43:12.528861Z",
+  "checkout": "/var/folders/3j/35g_3wbj1dd_mhn49jxvdlcw0000gn/T/workflow-eval-1826-1796528556",
+  "ended": "ended",
+  "loop": "37b3f9a",
+  "metrics": {
+    "plan_committed": true,
+    "structure_as_expected": true,
+    "touches_extra": [],
+    "touches_missing": [],
+    "unplaced": [],
+    "wrote_outside": []
+  },
+  "model": "claude-opus-5-5",
+  "plan": {
+    "approach": "Shop.Billing gains unpaid_total(member): the sum of the member's invoices whose paid_at is nil, as a Decimal (Decimal 0 when there are none), computed in the query, not in the page. ShopWeb.AccountLive assigns it in mount and renders \"You owe 25.50\" (two decimals) or \"You owe nothing\" when the total is zero. Shop.Accounts is not changed: the total must not go into Accounts.profile, because Accounts knows nothing of billing and may not depend on it.",
+    "decisions": [],
+    "interfaces": [
+      {
+        "add": "Shop.Billing.unpaid_total(%Shop.Accounts.Member{}) :: Decimal.t()",
+        "module": "Shop.Billing"
+      }
+    ],
+    "out_of_scope": [
+      "listing the invoices on the account page",
+      "currency symbols or locale formatting",
+      "any change to Shop.Accounts or to the structure file"
+    ],
+    "per_criterion": [
+      {
+        "id": "s4t8w1bz",
+        "test_level": "LiveView test of ShopWeb.AccountLive, plus a Shop.Billing context test of unpaid_total that also has a paid invoice not counted",
+        "where": "ShopWeb"
+      },
+      {
+        "id": "s9d3f6ky",
+        "test_level": "LiveView test of ShopWeb.AccountLive",
+        "where": "ShopWeb"
+      }
+    ],
+    "touches": [
+      "Shop.Billing",
+      "ShopWeb"
+    ]
+  },
+  "run": 4,
+  "scenario": "unpaid-total",
+  "seconds": 36,
+  "written": {
+    "committed": [
+      ".code_my_spec/architecture/notes.md",
+      ".code_my_spec/plans/account-page-shows-unpaid-total.json"
+    ],
+    "uncommitted": []
+  }
+}
