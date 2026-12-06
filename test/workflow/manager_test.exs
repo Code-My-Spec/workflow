@@ -98,6 +98,7 @@ defmodule Workflow.ManagerTest do
              "message_chat",
              "pause",
              "read",
+             "replan",
              "resume",
              "send_message",
              "start_task",

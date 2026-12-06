@@ -644,6 +644,24 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     refute text =~ String.duplicate("x", 301)
   end
 
+  test "replan hands the architect a plan work for the story, with the reason" do
+    server_line(fn
+      "hand_in", _payload -> {:ok, %{"work" => %{"id" => "plan-s1"}}}
+      _event, _payload -> {:ok, %{}}
+    end)
+
+    tools = Map.new(Workflow.Manager.own_tools(Workflow.Manager.configured()), &{&1.name, &1})
+
+    assert {:ok, _said} =
+             tools["replan"].execute.(
+               %{"story" => "s1", "reason" => "The plan leaves out the web layer."},
+               %{}
+             )
+
+    assert_received {:called, "hand_in", %{"kind" => "plan", "id" => "plan-s1"} = handed}
+    assert inspect(handed) =~ "The plan leaves out the web layer."
+  end
+
   test "tap_out falls back to support_request on a server that does not know send" do
     server_line(fn
       "send", _payload -> {:error, %{"reason" => "unknown event \"send\""}}

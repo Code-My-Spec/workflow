@@ -451,6 +451,7 @@ defmodule Workflow.Manager do
           [
             forward_request(manager),
             file_issue(manager),
+            replan(manager),
             code(manager, Alloy.Tool.Core.Read),
             code(manager, Alloy.Tool.Core.Edit),
             code(manager, Workflow.Write),
@@ -727,6 +728,40 @@ defmodule Workflow.Manager do
         |> Map.take(["id", "text"])
         |> Map.put("kind", input["kind"] || "interview")
         |> handed(manager)
+      end
+    )
+  end
+
+  # Seen live (2026-12-06): a build was held because its plan left out a module
+  # it needed, and neither the manager nor the product manager could ask the
+  # architect for the plan again. Only the architect changes a plan.
+  defp replan(manager) do
+    Alloy.Tool.inline(
+      name: "replan",
+      description:
+        "Have the architect plan a story or journey again, when its plan is wrong for the " <>
+          "work: a build sent back for a module outside the plan that it does need, or a " <>
+          "plan written before something it depends on changed. `story` is the story's or " <>
+          "journey's id (its file's name); `reason` says what the plan gets wrong and what " <>
+          "the build needs. The build goes on once the new plan has landed. Never change a " <>
+          "plan yourself.",
+      input_schema: %{
+        type: "object",
+        properties: %{story: %{type: "string"}, reason: %{type: "string"}},
+        required: ["story", "reason"]
+      },
+      execute: fn %{"story" => story, "reason" => reason}, _context ->
+        handed(
+          %{
+            "kind" => "plan",
+            "id" => "plan-" <> story,
+            "story" => story,
+            "text" =>
+              "Plan `#{story}` again: the plan on main is wrong for the work. #{reason} " <>
+                "Read the story and the plan as it stands, and rewrite the plan to fit."
+          },
+          manager
+        )
       end
     )
   end
