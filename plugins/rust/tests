@@ -1,0 +1,2 @@
+# The folders a Rust project keeps the loop's tests in.
+tests
