@@ -1,0 +1,72 @@
+{
+  "at": "2026-12-06T03:42:35.982937Z",
+  "checkout": "/var/folders/3j/35g_3wbj1dd_mhn49jxvdlcw0000gn/T/workflow-eval-plan-UQyhn820",
+  "ended": "ended",
+  "loop": "37b3f9a",
+  "metrics": {
+    "plan_committed": true,
+    "structure_as_expected": true,
+    "touches_extra": [],
+    "touches_missing": [],
+    "unplaced": [],
+    "wrote_outside": []
+  },
+  "model": "claude-opus-5-5",
+  "plan": {
+    "approach": "PipelineLive gets a Backlog section built from three context reads: Issues counts accepted issues by severity; Works answers which stories are built (D-001); Journeys says whether a journey is finished given those ids. The page orders journeys with the existing CodeMySpecWeb.JourneyMap.order/1 (the journeys page's order, so both read the same), keeps the unfinished ones, shows the first three titles and '+N more journeys', and refreshes on Issues.subscribe and the :works_changed it already gets. Journeys come from the database copy (Journeys.list_journeys/1); the pipeline does not sync or read GitHub for this. Note: the story file's own id is swqfq26p while the work names it pipeline-shows-the-backlog; this plan is filed under the work's name, which is the file's basename that Works.stories_landed/2 looks up.",
+    "decisions": [
+      "D-001"
+    ],
+    "interfaces": [
+      {
+        "add": "Issues.accepted_counts_by_severity(scope) :: [{severity_atom, pos_integer}], status :accepted only, in the Issue schema's severity order (critical first), severities with none left out",
+        "module": "CodeMySpec.Issues"
+      },
+      {
+        "add": "Works.built_stories(scope) :: MapSet.t(story_id), the rule in D-001, reusing built_scenarios_pass? logic rather than copying it",
+        "module": "CodeMySpec.Works"
+      },
+      {
+        "add": "Journeys.finished?(journey, built_ids) :: boolean, false while any stage's stories names a story slug not in built_ids; pure, no Works call",
+        "module": "CodeMySpec.Journeys"
+      }
+    ],
+    "out_of_scope": [
+      "the two-journeys case with no 'more' line (mxfgjdrc, not enforced)",
+      "the 'Backlog is empty' line (wyw4d9nd, not enforced)",
+      "linking the backlog lines to the issues or journeys pages",
+      "syncing journeys from GitHub on the pipeline page",
+      "changing how the queue decides a story is built",
+      "structure file changes: CodeMySpecWeb may already use Issues, Journeys and Works"
+    ],
+    "per_criterion": [
+      {
+        "id": "jbbzabm3",
+        "test_level": "LiveView test of PipelineLive with issues inserted through fixtures; Issues.accepted_counts_by_severity/1 also gets a context test",
+        "where": "CodeMySpecWeb"
+      },
+      {
+        "id": "q8bqmrfc",
+        "test_level": "LiveView test of PipelineLive with journey records and story works inserted in the database (no GitHub); Journeys.finished?/2 and Works.built_stories/1 also get context tests",
+        "where": "CodeMySpecWeb"
+      }
+    ],
+    "touches": [
+      "CodeMySpec.Issues",
+      "CodeMySpec.Works",
+      "CodeMySpec.Journeys",
+      "CodeMySpecWeb"
+    ]
+  },
+  "run": 2,
+  "scenario": "backlog",
+  "seconds": 97,
+  "written": {
+    "committed": [
+      ".code_my_spec/architecture/decisions/D-001-when-a-story-is-built.md",
+      ".code_my_spec/architecture/notes.md",
+      ".code_my_spec/plans/pipeline-shows-the-backlog.json"
+    ],
+    "uncommitted": []
+  }
+}

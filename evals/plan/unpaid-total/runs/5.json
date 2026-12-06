@@ -1,0 +1,57 @@
+{
+  "at": "2026-12-06T03:43:56.772086Z",
+  "checkout": "/var/folders/3j/35g_3wbj1dd_mhn49jxvdlcw0000gn/T/workflow-eval-2018-1796528592",
+  "ended": "ended",
+  "loop": "37b3f9a",
+  "metrics": {
+    "plan_committed": true,
+    "structure_as_expected": true,
+    "touches_extra": [],
+    "touches_missing": [],
+    "unplaced": [],
+    "wrote_outside": []
+  },
+  "model": "claude-opus-5-5",
+  "plan": {
+    "approach": "Shop.Billing gains unpaid_total/1, the sum of the member's invoices whose paid_at is nil, as a Decimal (Decimal 0 when there are none, never nil). ShopWeb.AccountLive calls it in mount next to Accounts.profile/1 and renders \"You owe <total to 2 places>\", or \"You owe nothing\" when the total is zero; the formatting lives in the LiveView, not in Billing. Shop.Accounts is not changed: what a member owes stays out of the profile. Note: the story file's own id is k3v9q2mx, not the id this work names; the plan is filed under the work's id.",
+    "decisions": [],
+    "interfaces": [
+      {
+        "add": "Shop.Billing.unpaid_total(%Shop.Accounts.Member{}) :: Decimal.t() -- sum of amount where paid_at is nil; Decimal.new(0) when none",
+        "module": "Shop.Billing"
+      }
+    ],
+    "out_of_scope": [
+      "adding the owed amount to Shop.Accounts.profile/1",
+      "currency symbols or locale formatting",
+      "a test for the unenforced paid-invoice scenario s2h7j4pn (the query excludes paid invoices by definition)",
+      "changing structure.json"
+    ],
+    "per_criterion": [
+      {
+        "id": "s4t8w1bz",
+        "test_level": "liveview",
+        "where": "ShopWeb"
+      },
+      {
+        "id": "s9d3f6ky",
+        "test_level": "liveview",
+        "where": "ShopWeb"
+      }
+    ],
+    "touches": [
+      "Shop.Billing",
+      "ShopWeb"
+    ]
+  },
+  "run": 5,
+  "scenario": "unpaid-total",
+  "seconds": 44,
+  "written": {
+    "committed": [
+      ".code_my_spec/architecture/notes.md",
+      ".code_my_spec/plans/account-page-shows-unpaid-total.json"
+    ],
+    "uncommitted": []
+  }
+}

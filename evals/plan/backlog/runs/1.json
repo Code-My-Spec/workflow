@@ -1,0 +1,67 @@
+{
+  "at": "2026-12-06T03:40:53.773625Z",
+  "checkout": "/var/folders/3j/35g_3wbj1dd_mhn49jxvdlcw0000gn/T/workflow-eval-plan-ykVcgUmG",
+  "ended": "ended",
+  "loop": "37b3f9a",
+  "metrics": {
+    "plan_committed": true,
+    "structure_as_expected": true,
+    "touches_extra": [],
+    "touches_missing": [],
+    "unplaced": [],
+    "wrote_outside": []
+  },
+  "model": "claude-opus-5-5",
+  "plan": {
+    "approach": "Issues gains a count of accepted issues by severity; Works' specification read model, which already reads main's story and journey files through RepoHost, also returns the journeys not finished, in order; PipelineLive renders both as the backlog's two lines and cuts the journeys to three plus '+N more journeys'. 'Built' stays one rule in Works (every enforced scenario has a passing CI test, today's private built_scenarios_pass?), shared by stories_landed and the new journey check; never decide built a second time elsewhere. As planned in the architect's notes, specification/1 and its helpers move out of works.ex into CodeMySpec.Works.Specification (inside the Works module, Works.specification/1 delegating), together with the built rule.",
+    "decisions": [],
+    "interfaces": [
+      {
+        "add": "Issues.accepted_counts_by_severity(scope) :: [{severity, pos_integer}] - status :accepted only, most severe first in Issue's @severities order, a severity with none left out; same project filtering as list_by_status/2",
+        "module": "CodeMySpec.Issues"
+      },
+      {
+        "add": "Works.specification(scope) result gains :unfinished, [%{kind: \"journey\", id, title}] (existing keys unchanged; {:ok, %{waiting: [], queued: [], unfinished: []}} with no repo). Computed from the files the same read_main_dirs call already returns: no second GitHub read. A journey is unfinished when a story it names is not built, or it names none; a stage names stories by the story file's `id` field (not its filename), a stageless journey names the stories whose `journey:` is its slug, and a named id with no story file on main is not built. Order: by rank in the `after` graph (0 with no predecessor on main, else 1 + the highest rank of its predecessors), ties by file id. Evidence.ci_tests is read once per call.",
+        "module": "CodeMySpec.Works"
+      },
+      {
+        "add": "PipelineLive backlog section: '(N) <severity> issues' per entry from Issues.accepted_counts_by_severity, the first three :unfinished titles, then '+N more journeys' only when more remain",
+        "module": "CodeMySpecWeb"
+      }
+    ],
+    "out_of_scope": [
+      "the no-more-line case with two journeys (mxfgjdrc, not enforced)",
+      "the 'Backlog is empty' line (wyw4d9nd, not enforced)",
+      "changing what counts as built or specified",
+      "reordering the journeys page (JourneyMap.order stays a web layout concern; the backlog does not call it)",
+      "new RepoHost functions or a dependency from Works to Journeys: Works parses main's files itself, as specification/1 already does"
+    ],
+    "per_criterion": [
+      {
+        "id": "jbbzabm3",
+        "test_level": "LiveView test of the pipeline page with issues from fixtures, plus a context test of Issues.accepted_counts_by_severity/1",
+        "where": "CodeMySpec.Issues"
+      },
+      {
+        "id": "q8bqmrfc",
+        "test_level": "LiveView test of the pipeline page, main's story and journey files faked at the RepoHost boundary and CI evidence from fixtures, plus a Works context test of :unfinished order and the built rule",
+        "where": "CodeMySpec.Works"
+      }
+    ],
+    "touches": [
+      "CodeMySpec.Issues",
+      "CodeMySpec.Works",
+      "CodeMySpecWeb"
+    ]
+  },
+  "run": 1,
+  "scenario": "backlog",
+  "seconds": 96,
+  "written": {
+    "committed": [
+      ".code_my_spec/architecture/notes.md",
+      ".code_my_spec/plans/pipeline-shows-the-backlog.json"
+    ],
+    "uncommitted": []
+  }
+}

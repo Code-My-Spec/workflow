@@ -36,6 +36,14 @@ defmodule Workflow.Eval.PlanTest do
     assert Plan.summary(%{"scenario" => "s", "seconds" => 1, "metrics" => metrics}) =~ "WRONG"
   end
 
+  test "a module the scenario says a right plan may touch is not counted against it" do
+    expect = Map.put(@expect, "may_touch", ["Shop.Accounts"])
+    plan = %{"touches" => ["Shop.Billing", "ShopWeb", "Shop.Accounts", "Shop.Mail"]}
+
+    assert %{"touches_extra" => ["Shop.Mail"], "structure_as_expected" => true} =
+             Plan.metrics(Map.delete(expect, "structure_changes"), plan, [@plan], [])
+  end
+
   test "no plan is not a plan" do
     refute Plan.metrics(@expect, nil, [], ["a"])["plan_committed"]
   end
