@@ -101,7 +101,8 @@ defmodule Workflow.Agents do
 
     {said, session, first?} = remembered(step, id)
 
-    provider = provider |> settled(step, work) |> resume(session)
+    fresh = settled(provider, step, work)
+    provider = resume(fresh, session)
     snapshot = Checkout.snapshot(root, id)
 
     # `Alloy.run/2`, or what a test puts in its place.
@@ -124,7 +125,7 @@ defmodule Workflow.Agents do
     Workflow.Conversation.begun(conversation, who, system, tools)
     Workflow.Conversation.append(conversation, who, :prompt, prompt)
 
-    result =
+    run_on = fn provider ->
       alloy_run.(
         prompt,
         [
@@ -150,6 +151,26 @@ defmodule Workflow.Agents do
           end
         ] ++ window(provider)
       )
+    end
+
+    result =
+      case run_on.(provider) do
+        # The CLI's copy of the session is gone (seen live: moved off a full disk).
+        # The conversation is kept here, so it goes out whole in a fresh session.
+        {:error, %{error: "" <> error}} = lost when session != nil ->
+          if String.contains?(error, "resume_target_not_found") do
+            Logger.warning(
+              "[Workflow #{id}] #{step.name}: its session is gone; starting a fresh one"
+            )
+
+            run_on.(fresh)
+          else
+            lost
+          end
+
+        ran ->
+          ran
+      end
 
     Workflow.Conversation.ended(conversation, who, length(said), result)
 

@@ -169,6 +169,60 @@ defmodule Workflow.AgentsTest do
     assert length(opts[:messages]) == 2
   end
 
+  test "a persistent agent whose session the CLI no longer has goes on in a fresh one, with the whole conversation",
+       %{tmp_dir: dir} do
+    test = self()
+    {_, 0} = System.cmd("git", ["init", "-q"], cd: dir)
+    file = Path.join(Path.dirname(Workflow.Run.works_dir()), "product.bin")
+    File.mkdir_p!(Path.dirname(file))
+    gone = %{session_id: "gone", sent_upto: 1, prefix_hash: 7}
+    said = [%{role: :user, content: "earlier"}]
+    File.write!(file, :erlang.term_to_binary({said, gone, ["one"]}))
+
+    Application.put_env(:workflow, :alloy_run, fn _message, opts ->
+      send(test, {:turn, opts})
+
+      case opts[:provider] do
+        {_, %{provider_state: %{session_id: "gone"}}} ->
+          {:error,
+           %{error: ~s(claude exec failed: "startup_failure_reason" => "resume_target_not_found")}}
+
+        _fresh ->
+          {:ok, %{status: :completed, turns: 1, messages: opts[:messages]}}
+      end
+    end)
+
+    on_exit(fn ->
+      Application.delete_env(:workflow, :alloy_run)
+      File.rm(file)
+    end)
+
+    step = %{
+      name: "interview",
+      actor: :product,
+      note: "Go on.",
+      agent: %{tools: [:read], brief: "You are the product manager.", persistent: true}
+    }
+
+    work = %{
+      "id" => "one",
+      "kind" => "interview",
+      "root" => dir,
+      "repo" => "/main/copy",
+      "agent" => %{"provider" => "claude-code"}
+    }
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {_review, nil} = Agents.run(step, work)
+    end)
+
+    assert_receive {:turn, opts}, 1_000
+    assert {_, %{provider_state: ^gone}} = opts[:provider]
+    assert_receive {:turn, opts}, 1_000
+    refute opts[:provider] |> elem(1) |> Map.has_key?(:provider_state)
+    assert opts[:messages] == said
+  end
+
   test "browser-for-pages: criterion 2 agents of two works see two different AGENT_BROWSER_SESSION values",
        %{tmp_dir: dir} do
     test = self()
