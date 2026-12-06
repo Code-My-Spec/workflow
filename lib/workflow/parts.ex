@@ -176,8 +176,21 @@ defmodule Workflow.Parts do
   def perform("run", %{"root" => root} = work, _snapshot),
     do: Workflow.Checkout.test(root, work["project"], work["id"])
 
-  def perform("certify", %{"root" => root} = work, snapshot),
-    do: Workflow.Checkout.certify(root, snapshot, work["project"], work["id"])
+  # Then the plugins' own checks for the kind, as an issue's or a task's certify
+  # runs them: a stack's plugin holds a story to its plan there.
+  def perform("certify", %{"root" => root} = work, snapshot) do
+    with %{"status" => "passed"} = passed <-
+           Workflow.Checkout.certify(root, snapshot, work["project"], work["id"]) do
+      Workflow.Checkout.checks(
+        root,
+        work["project"],
+        snapshot.main,
+        work["kind"],
+        passed,
+        work["id"]
+      )
+    end
+  end
 
   def perform("promote", %{"root" => root} = work, snapshot),
     do: Workflow.Checkout.promote(root, snapshot, work["id"])
