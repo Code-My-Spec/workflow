@@ -991,8 +991,8 @@ defmodule Workflow.Checkout do
   commit's message: a record in the main copy's history that no later commit
   can take back (a journey's `Demo-Approved: <id>`).
 
-  A work that changes a story or journey file is refused, its own included:
-  those are the product manager's, whose own works say so with `product`.
+  Story and journey files are the product manager's, whose own works say so
+  with `product`: any other work's merge keeps each as the main copy has it.
   """
   @spec promote(String.t(), map(), String.t() | nil, [String.t()], boolean()) :: map()
   def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ [], product \\ false) do
@@ -1007,40 +1007,56 @@ defmodule Workflow.Checkout do
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
-      with :ok <- follow(main_copy, remote, branch),
-           :ok <- if(product, do: :ok, else: keeps_stories(main_copy, commit)) do
-        land(main_copy, commit, remote, branch, before, id, trailers)
+      with :ok <- follow(main_copy, remote, branch) do
+        kept = if product, do: [], else: story_files(main_copy, commit)
+        land(main_copy, commit, remote, branch, before, id, trailers, kept)
       end
     end)
   end
 
   # Story and journey files are the product manager's: a work is built from the
-  # one in the repository and lands no change to any, whatever wrote it. Taken
-  # out on 2026-12-03 and put back on 2026-12-05 (John), now with no file of the
-  # work's own: the loop no longer writes one.
-  defp keeps_stories(main_copy, commit) do
+  # one in the repository, and its merge keeps every one as the main copy has
+  # it, whatever the work did to it (John, 2026-12-05). These are the ones the
+  # work changed. Refusing them instead was tried and taken out on 2026-12-03:
+  # a work went (promote refused, revert, review failed, restore) in a circle.
+  defp story_files(main_copy, commit) do
     names =
       case git(main_copy, ["diff", "--name-only", "HEAD...#{commit}"]) do
         {:ok, names} -> names
-        # Unread (no common history): `land/7` says why the merge cannot be made.
+        # Unread (no common history): `land/8` says why the merge cannot be made.
         _unread -> ""
       end
 
-    case for name <- String.split(names, "\n", trim: true),
-             name =~ ~r{(^|/)(\.code_my_spec/(stories|journeys)|stories)/[^/]+\.yml$},
-             do: name do
-      [] ->
-        :ok
+    for name <- String.split(names, "\n", trim: true),
+        name =~ ~r{(^|/)(\.code_my_spec/(stories|journeys)|stories)/[^/]+\.yml$},
+        do: name
+  end
 
-      changed ->
-        %{
-          "status" => "refused",
-          "note" =>
-            "This work changes story or journey files: #{Enum.join(changed, ", ")}. Only the " <>
-              "product manager writes those. Put each back as the main copy has it " <>
-              "(`git checkout <main> -- <file>`, or `git rm` one the main copy does not " <>
-              "have), and commit. A story that should change is a request to the product manager."
-        }
+  # The merge, with `kept` left as the main copy has them: put back where it has
+  # the file, taken out where it has none. A conflict in any other file stands.
+  defp merge(main_copy, commit, message, []),
+    do: git(main_copy, ["merge", "--no-ff"] ++ message ++ [commit])
+
+  defp merge(main_copy, commit, message, kept) do
+    merged = git(main_copy, ["merge", "--no-ff", "--no-commit", commit])
+
+    for path <- kept do
+      case git(main_copy, ["cat-file", "-e", "HEAD:" <> path]) do
+        {:ok, _there} -> git(main_copy, ["checkout", "HEAD", "--", path])
+        _none -> git(main_copy, ["rm", "-q", "-f", "--ignore-unmatch", "--", path])
+      end
+    end
+
+    case git(main_copy, ~w(diff --name-only --diff-filter=U)) do
+      {:ok, ""} ->
+        Logger.info(
+          "[Workflow] the merge of #{commit} keeps the main copy's #{Enum.join(kept, ", ")}"
+        )
+
+        git(main_copy, ["commit", "-q"] ++ message)
+
+      _unmerged ->
+        with {:ok, _clean} <- merged, do: {:error, "the merge was left with conflicts"}
     end
   end
 
@@ -1085,13 +1101,13 @@ defmodule Workflow.Checkout do
     %{"status" => "conflicted", "note" => note}
   end
 
-  defp land(main_copy, commit, remote, branch, before, id, trailers) do
+  defp land(main_copy, commit, remote, branch, before, id, trailers, kept) do
     message =
       if trailers == [],
         do: ["--no-edit"],
         else: ["-m", "Merge #{id}\n\n" <> Enum.join(trailers, "\n")]
 
-    case git(main_copy, ["merge", "--no-ff"] ++ message ++ [commit]) do
+    case merge(main_copy, commit, message, kept) do
       {:ok, _merged} ->
         {:ok, landed} = git(main_copy, ~w(rev-parse HEAD))
 

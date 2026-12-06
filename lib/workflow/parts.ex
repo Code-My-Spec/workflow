@@ -21,7 +21,7 @@ defmodule Workflow.Parts do
         "from another story file: the other `.code_my_spec/stories/*.yml` and " <>
         "`stories/*.yml` in the checkout are other works', not yours to build or judge by. " <>
         "Never change a story or journey file, this #{noun}'s included: the product manager " <>
-        "writes those, and a work that changes one is not merged.\n\n"
+        "writes those, and a change to one is left out when your work is merged.\n\n"
 
   def qa(word, noun) do
     %{
