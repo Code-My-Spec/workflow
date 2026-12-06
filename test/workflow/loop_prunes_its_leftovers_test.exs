@@ -48,7 +48,7 @@ defmodule Workflow.LoopPrunesItsLeftoversTest do
     %{run: run, log: Path.join([workflow, "analysis", tree, "log"]), conversation: conversation}
   end
 
-  test "loop-prunes-its-leftovers: criterion 1 - a work landed or stopped leaves no run folder or conversation of its own; a running work's are kept",
+  test "loop-prunes-its-leftovers: criterion 1 - a work landed or stopped leaves no run folder of its own and keeps its conversation; a running work's are kept",
        %{tmp_dir: dir} do
     main = repo(dir)
 
@@ -65,7 +65,7 @@ defmodule Workflow.LoopPrunesItsLeftoversTest do
 
     for gone <- [landed, stopped] do
       refute File.exists?(gone.run)
-      refute File.exists?(gone.conversation)
+      assert File.exists?(gone.conversation)
       # The log its landing or stop was said in is kept.
       assert File.exists?(gone.log)
     end

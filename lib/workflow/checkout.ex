@@ -213,7 +213,7 @@ defmodule Workflow.Checkout do
 
   # What is the work `id`'s alone under `<git common dir>/workflow`, once it is
   # done or stopped for good: the run folders at each tree its results name, where
-  # no other work's results name that tree too, and its conversation file. Kept:
+  # no other work's results name that tree too. Kept: its conversation file (the evals read it),
   # each tree's `log` (the line its landing or stop was said in) and the results
   # file itself, which holds its stop mark and what `look` and `outcome` read.
   defp prune(repo, id) do
@@ -235,8 +235,6 @@ defmodule Workflow.Checkout do
           run = Path.join(at, name),
           File.dir?(run),
           do: File.rm_rf(run)
-
-      File.rm(Path.join([workflow, "conversations", "#{id}.jsonl"]))
     end
 
     :ok
