@@ -1,0 +1,6 @@
+@import "tailwindcss" source(none);
+/* The classes are in the pages' Rust. */
+@source "./src/**/*.rs";
+/* daisyUI as one file: the Tailwind dx downloads has no Node. */
+@source not "./style/daisyui{,*}.mjs";
+@plugin "./style/daisyui.mjs";

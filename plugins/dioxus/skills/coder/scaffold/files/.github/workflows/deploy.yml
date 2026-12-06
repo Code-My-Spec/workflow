@@ -1,0 +1,58 @@
+# Deploys this app to one environment. Published by the CodeMySpec hosting
+# plugin; copy it to .github/workflows/. Every push to main deploys dev at the
+# pushed commit; a green ci on main deploys uat at its commit, and a red one
+# deploys nothing. CodeMySpec's environments page dispatches the rest (prod).
+# The run-name is how CodeMySpec records a deploy it did not dispatch.
+# The work is CodeMySpec's reusable deploy workflow, pinned to workflows-v1
+# (publish-workflows.yml moves it).
+name: deploy
+run-name: >-
+  ${{ github.event_name == 'workflow_run'
+      && (github.event.workflow_run.conclusion == 'success'
+          && format('deploy uat {0}', github.event.workflow_run.head_sha)
+          || format('no uat deploy: ci {0}', github.event.workflow_run.conclusion))
+      || format('deploy {0}', inputs.environment || 'dev') }}
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to deploy (its Kamal destination)
+        required: true
+        type: string
+      version:
+        description: The image version to deploy (empty for the commit's)
+        required: false
+        type: string
+        default: ""
+      commit:
+        description: The commit to check out and deploy (empty for the dispatched one)
+        required: false
+        type: string
+        default: ""
+      prebuilt:
+        description: The commit's image is already in the registry, so pull it (kamal --skip-push)
+        required: false
+        type: boolean
+        default: false
+# contents: write: a prod deploy tags prod-<version> (the reusable deploy.yml);
+# packages: write: it logs in to the registry with github.token.
+permissions:
+  contents: write
+  id-token: write
+  packages: write
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    uses: Code-My-Spec/code_my_spec/.github/workflows/deploy.yml@workflows-v1
+    with:
+      environment: ${{ inputs.environment || (github.event_name == 'workflow_run' && 'uat') || 'dev' }}
+      version: ${{ inputs.version || '' }}
+      commit: ${{ inputs.commit || github.event.workflow_run.head_sha || github.sha }}
+      prebuilt: ${{ inputs.prebuilt || false }}
+    secrets: inherit
