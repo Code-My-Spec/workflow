@@ -27,7 +27,8 @@ defmodule Workflow.Agents do
     read: Alloy.Tool.Core.Read,
     edit: Alloy.Tool.Core.Edit,
     write: Workflow.Write,
-    bash: Alloy.Tool.Core.Bash
+    bash: Alloy.Tool.Core.Bash,
+    reorder_backlog: Workflow.ReorderBacklog
   }
 
   @doc "What this kind of agent runs on: its own (`agents`, by the step's actor), else everyone's."

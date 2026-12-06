@@ -23,6 +23,7 @@ defmodule Workflow.Run do
     "issue" => {Workflow.Steps, "issue"},
     "task" => {Workflow.Steps, "task"},
     "triage" => {Workflow.Steps, "triage"},
+    "groom" => {Workflow.Steps, "groom"},
     "plan" => {Workflow.Steps, "plan"},
     "survey" => {Workflow.Steps, "survey"},
     "story" => Workflow.Story,
