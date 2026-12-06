@@ -1,0 +1,51 @@
+# Kamal's dev destination for __app__, merged over config/deploy.yml.
+# CodeMySpec's deploy workflow runs it with envs/dev.enc.env decrypted
+# and exported, so DEPLOY_HOST comes from there. On your own server
+# (CMS_OWN_SERVER, which provisioning writes) the box holds its own Postgres
+# and nothing of CodeMySpec's: no shared database network, no telemetry.
+<% own = ENV["CMS_OWN_SERVER"] == "1" %>
+servers:
+  web:
+    hosts:
+      - <%= ENV["CMS_DEPLOY_HOST_IP"] || (own && ENV.fetch("BOX_HOST").split("@").last) || ENV.fetch("DEPLOY_HOST") %>
+    # It names no network. The dev box's Docker (20) attaches a container to one
+    # network only, and its app reaches the box's one Postgres on kamal's own.
+    # config/deploy.yml must name none either: Kamal's merge cannot take one
+    # away, and refuses `options: null`.
+
+proxy:
+  host: <%= ENV.fetch("DEPLOY_HOST") %>
+  healthcheck:
+    path: /health
+
+env:
+  clear:
+    APP_ENV: dev
+    DEPLOY_HOST: <%= ENV.fetch("DEPLOY_HOST") %>
+    OTEL_SERVICE_NAME: __app__-dev-web
+<% if own %>
+    OTEL_TRACES_EXPORTER: none
+<% else %>
+    # Provisioning writes both into envs/dev.enc.env: the dev box's telemetry
+    # collector, and this instance's environment and project.
+    OTEL_EXPORTER_OTLP_ENDPOINT: <%= ENV.fetch("OTEL_EXPORTER_OTLP_ENDPOINT") %>
+    OTEL_RESOURCE_ATTRIBUTES: <%= ENV.fetch("OTEL_RESOURCE_ATTRIBUTES") %>
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+<% end %>
+<% if own %>
+
+# Your server's own Postgres, <service>-postgres on kamal's network and
+# reachable from nowhere else. DATABASE_URL names it.
+accessories:
+  postgres:
+    image: postgres:17
+    host: <%= ENV.fetch("BOX_HOST").split("@").last %>
+    env:
+      clear:
+        POSTGRES_USER: <%= ENV.fetch("POSTGRES_USER") %>
+        POSTGRES_DB: <%= ENV.fetch("POSTGRES_DB") %>
+      secret:
+        - POSTGRES_PASSWORD
+    directories:
+      - data:/var/lib/postgresql/data
+<% end %>

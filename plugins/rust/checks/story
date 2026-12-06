@@ -1,0 +1,2 @@
+# A work may change only the modules its plan touches (core bin/plan-check).
+exec "$CODEMYSPEC_PLUGIN_CORE/bin/plan-check" "$CODEMYSPEC_PLUGIN_CORE/bin/structure" rust
