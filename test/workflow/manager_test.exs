@@ -1022,6 +1022,10 @@ defmodule Workflow.ManagerTest do
         {"git", ["branch" | _]} ->
           {"", 0}
 
+        # No story file changed in these checkouts.
+        {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
+          {"", 0}
+
         {"git", ["merge" | _]} ->
           {"", 0}
 

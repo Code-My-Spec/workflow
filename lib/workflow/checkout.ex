@@ -990,9 +990,12 @@ defmodule Workflow.Checkout do
   "pushed" said for it names the landing work, `id`. `trailers` end the merge
   commit's message: a record in the main copy's history that no later commit
   can take back (a journey's `Demo-Approved: <id>`).
+
+  A work that changes a story or journey file is refused, its own included:
+  those are the product manager's, whose own works say so with `product`.
   """
-  @spec promote(String.t(), map(), String.t() | nil, [String.t()]) :: map()
-  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ []) do
+  @spec promote(String.t(), map(), String.t() | nil, [String.t()], boolean()) :: map()
+  def promote(root, %{main_copy: main_copy}, id \\ nil, trailers \\ [], product \\ false) do
     # The commit, not the branch: a detached checkout has no branch to name.
     {:ok, commit} = git(root, ~w(rev-parse HEAD))
 
@@ -1004,10 +1007,41 @@ defmodule Workflow.Checkout do
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
-      with :ok <- follow(main_copy, remote, branch) do
+      with :ok <- follow(main_copy, remote, branch),
+           :ok <- if(product, do: :ok, else: keeps_stories(main_copy, commit)) do
         land(main_copy, commit, remote, branch, before, id, trailers)
       end
     end)
+  end
+
+  # Story and journey files are the product manager's: a work is built from the
+  # one in the repository and lands no change to any, whatever wrote it. Taken
+  # out on 2026-12-03 and put back on 2026-12-05 (John), now with no file of the
+  # work's own: the loop no longer writes one.
+  defp keeps_stories(main_copy, commit) do
+    names =
+      case git(main_copy, ["diff", "--name-only", "HEAD...#{commit}"]) do
+        {:ok, names} -> names
+        # Unread (no common history): `land/7` says why the merge cannot be made.
+        _unread -> ""
+      end
+
+    case for name <- String.split(names, "\n", trim: true),
+             name =~ ~r{(^|/)(\.code_my_spec/(stories|journeys)|stories)/[^/]+\.yml$},
+             do: name do
+      [] ->
+        :ok
+
+      changed ->
+        %{
+          "status" => "refused",
+          "note" =>
+            "This work changes story or journey files: #{Enum.join(changed, ", ")}. Only the " <>
+              "product manager writes those. Put each back as the main copy has it " <>
+              "(`git checkout <main> -- <file>`, or `git rm` one the main copy does not " <>
+              "have), and commit. A story that should change is a request to the product manager."
+        }
+    end
   end
 
   # Takes the remote branch's new commits into the main copy before a work
