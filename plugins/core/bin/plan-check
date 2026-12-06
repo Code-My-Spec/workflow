@@ -1,0 +1,27 @@
+#!/bin/sh
+# The plan check, for any stack: a work may change only the modules its plan
+# touches. A stack's plugin calls this from its checks/<kind> with the command
+# that judges a plan there; it is given `--plan <plan> --changed <file list>`.
+#
+# The loop runs a check in the work's project folder once certify passed, with
+# the work's id as WORKFLOW_WORK and the main branch as WORKFLOW_MAIN. A work
+# with no plan, or a project with no structure file, has nothing to check.
+set -eu
+plan=".code_my_spec/plans/${WORKFLOW_WORK:-}.json"
+[ -n "${WORKFLOW_WORK:-}" ] && [ -f "$plan" ] || exit 0
+[ -f .code_my_spec/architecture/structure.json ] || exit 0
+
+# Tests are QA's, wherever the plan points: the folders the plugins keep the
+# loop's tests in (each plugin's `tests` file) are left out.
+tests=$(mktemp)
+changed=$(mktemp)
+trap 'rm -f "$tests" "$changed"' EXIT
+old_ifs=$IFS
+IFS=:
+for plugin in ${CODEMYSPEC_PLUGINS:-}; do
+    [ -f "$plugin/tests" ] && grep -v -e '^#' -e '^\.$' -e '^$' "$plugin/tests" | sed 's|/*$|/|' >> "$tests"
+done
+IFS=$old_ifs
+git diff --name-only --relative "${WORKFLOW_MAIN:-main}...HEAD" |
+    awk 'NR == FNR { skip[$0]; next } { for (s in skip) if (index($0, s) == 1) next; print }' "$tests" - > "$changed"
+exec "$@" --plan "$plan" --changed "$changed"

@@ -1,0 +1,29 @@
+{
+ "name": "task",
+ "steps": [
+  {
+   "name": "work",
+   "actor": "coder",
+   "agent": {
+    "tools": ["read", "edit", "write", "bash"],
+    "brief": "You are the coder on one task in this checkout: a one-off job the project manager set, which may be a change to the code, to its configuration or to its files. Do what the task says and no more. Where it changes behaviour, add a test that fails without your change. Commit it with git, then end your turn."
+   },
+   "kind": "agent",
+   "note": "Do the task as it is written. Commit it."
+  },
+  {"name": "certify", "actor": "system", "kind": "recipe", "on": {"failed": "work"}},
+  {
+   "name": "review",
+   "actor": "reviewer",
+   "agent": {
+    "tools": ["read", "bash"],
+    "decides": true,
+    "brief": "You review one task in this checkout, and change nothing. The change may have been written by the project manager itself, so nothing about it has been checked by anyone else. Read the diff since the branch you are told (`git diff <branch>...HEAD`). Does it do what the task says and only that, is it safe to land, is it lean? Then call `decide` once: pass, or fail with a note saying what must change."
+   },
+   "kind": "agent",
+   "on": {"failed": "work"}
+  },
+  {"name": "promote", "actor": "system", "kind": "merge", "on": {"refused": "work", "conflicted": "work"}},
+  {"name": "ci", "actor": "external", "kind": "wait", "on": {"red": "work"}}
+ ]
+}
