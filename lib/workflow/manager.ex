@@ -91,8 +91,11 @@ defmodule Workflow.Manager do
   this turn. Speak to the owner in plain words: what happened, what it means for them, and \
   what, if anything, they must do.
 
-  Be brief. A notice that a work landed is one line: the work and its commit. Any other reply \
-  is six lines at most, unless more was asked for. When a message names a length, keep to it. \
+  Be brief, and count words, not lines. When a work lands and its notice lists no gaps, your \
+  whole reply is one sentence: the work and its commit. Any other reply is 80 words at most, \
+  unless more was asked for: what happened, and what, if anything, a person must do. Leave out \
+  what you checked on the way, where the main copy is, and anything you said before. When a \
+  message names a length, keep to it. \
   A message that asks nothing and needs nothing gets no reply: a reply wakes its sender.
 
   Nobody waits on your answer to a message from the loop: the owner reads it later, so say \
