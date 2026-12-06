@@ -1,0 +1,75 @@
+{
+  "at": "2026-12-06T03:28:45.662705Z",
+  "builds": [
+    {
+      "architect_only_returns": 0,
+      "coder_read_first": false,
+      "outside_plan": [
+        "lib/code_my_spec/stories/repo_sync.ex [outside-plan] lib/code_my_spec/stories/repo_sync.ex is in CodeMySpec.Stories, whi"
+      ],
+      "outside_plan_returns": 1,
+      "plan_read_by": [
+        "coder",
+        "reviewer"
+      ],
+      "prompts": 10,
+      "roles": [
+        "qa",
+        "coder",
+        "reviewer"
+      ],
+      "work": "pipeline-shows-the-backlog"
+    }
+  ],
+  "findings": [
+    "1 of 2 plans were for a story already built: the server planned what needed no build",
+    "1 of 2 architect works came back at least once: %{\"Merging `main` conflicts: Auto-merging .\" => 1}",
+    "1 of 2 works changed the structure file and never ran the check themselves",
+    "1 of 1 builds had a QA that never read the plan",
+    "1 of 1 builds had a coder that changed a file before reading the plan",
+    "1 of 1 builds were sent back by the plan check (the plan was too narrow, or the coder strayed)"
+  ],
+  "plans": [
+    {
+      "already_built": false,
+      "changed_structure": true,
+      "errors": [],
+      "kind": "plan",
+      "ran_check": false,
+      "read_notes": true,
+      "read_story": true,
+      "read_structure": true,
+      "returns": [],
+      "seconds": 98,
+      "started": "2026-12-06T02:36:05.386599Z",
+      "subject": "pipeline-shows-the-backlog",
+      "tool_calls": 14,
+      "turns": 1,
+      "work": "plan-pipeline-shows-the-backlog",
+      "wrote_decision": true,
+      "wrote_outside": []
+    },
+    {
+      "already_built": true,
+      "changed_structure": false,
+      "errors": [],
+      "kind": "plan",
+      "ran_check": false,
+      "read_notes": true,
+      "read_story": true,
+      "read_structure": true,
+      "returns": [
+        "Merging `main` conflicts: Auto-merging .code_my_spec/architecture/notes.md"
+      ],
+      "seconds": 141,
+      "started": "2026-12-06T02:37:44.498665Z",
+      "subject": "support-works-our-side",
+      "tool_calls": 19,
+      "turns": 2,
+      "work": "plan-support-works-our-side",
+      "wrote_decision": false,
+      "wrote_outside": []
+    }
+  ],
+  "repo": "/Volumes/X10 Pro/github/cms-carve"
+}
