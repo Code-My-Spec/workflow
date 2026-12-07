@@ -31,14 +31,16 @@ defmodule Workflow.Steps do
         back(step, "failed", %{note: "The #{step.name} failed: #{note}"})
 
       nil ->
-        %{note: step[:note] || "Review the work against the branch `#{snapshot[:main]}`."}
+        if landed_whole?(snapshot),
+          do: :done,
+          else: %{note: step[:note] || "Review the work against the branch `#{snapshot[:main]}`."}
     end
   end
 
   # An agent that writes: done once the branch has a commit of its own. Merged,
   # the branch has none again: that is done, not unstarted.
   def status(%{kind: "agent"} = step, %{commits: 0} = snapshot) do
-    if merged?(snapshot), do: :done, else: %{note: step[:note]}
+    if landed?(snapshot), do: :done, else: %{note: step[:note]}
   end
 
   def status(%{kind: "agent"}, _snapshot), do: :done
@@ -48,7 +50,7 @@ defmodule Workflow.Steps do
       # Passed, or the project has no such recipe (a demo).
       %{"status" => status} when status in ["passed", "none"] -> :done
       %{"status" => "failed", "note" => note} -> back(step, "failed", %{note: note})
-      nil -> %{}
+      nil -> if landed_whole?(snapshot), do: :done, else: %{}
     end
   end
 
@@ -64,7 +66,7 @@ defmodule Workflow.Steps do
         back(step, "conflicted", %{note: note, stop: true})
 
       nil ->
-        %{}
+        if landed_whole?(snapshot), do: :done, else: %{}
     end
   end
 
@@ -96,7 +98,7 @@ defmodule Workflow.Steps do
   end
 
   defp landed?(%{results: results}),
-    do: Enum.any?(results, &match?({_tree, %{"promote" => %{"status" => "promoted"}}}, &1))
+    do: Enum.any?(results, fn {_tree, at} -> promoted?(at) end)
 
   # Seen live: the server reads the page's name from what was handed in, and the
   # report at the owner's step carried only the waiting note, so it found none.
@@ -149,8 +151,21 @@ defmodule Workflow.Steps do
 
   defp back(step, outcome, needs), do: {:to, Map.fetch!(step.on, outcome), needs}
 
-  defp merged?(%{head: head, results: results}),
-    do: Enum.any?(Map.get(results, head, %{}), &match?({_step, %{"status" => "promoted"}}, &1))
+  # Landed at another tree, with nothing of its own since: its copy took a
+  # newer main, and at this tree its steps before ci are done and its ci event
+  # decides. Results are kept by tree, so such a work had none at its new tree
+  # and read as never started. Seen live (issue 721ba773): a landed issue whose
+  # first ci was red was sent back to fix with nothing to fix, even after a
+  # green ci. At the tree it landed at, a result that is not there is run as
+  # ever. A work handed out anew forgets what it kept
+  # (`Workflow.Checkout.anew/2`), so a run of its own is not taken for landed.
+  defp landed_whole?(%{commits: 0, head: head, results: results} = snapshot),
+    do: not promoted?(Map.get(results, head)) and landed?(snapshot)
+
+  defp landed_whole?(_snapshot), do: false
+
+  defp promoted?(%{} = at), do: Enum.any?(at, &match?({_step, %{"status" => "promoted"}}, &1))
+  defp promoted?(_none), do: false
 
   defp found(%{head: head, results: results}, step), do: get_in(results, [head, step])
 end

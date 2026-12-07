@@ -265,7 +265,7 @@ defmodule Workflow.Report do
     stopped = seen[:stopped]
 
     cond do
-      Checkout.cancelled?(work["repo"] || root, id) ->
+      Checkout.cancelled?(work["repo"] || root, id, work["kind"]) ->
         "stopped"
 
       seen.done ->

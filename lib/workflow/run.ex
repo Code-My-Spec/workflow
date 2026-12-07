@@ -110,7 +110,7 @@ defmodule Workflow.Run do
            do: step,
            else: (_ -> nil)
 
-    Checkout.cancel(repo, id)
+    Checkout.cancel(repo, id, kind)
     # One waiting for a slot never starts, and is reported stopped here: unfly
     # reports only a work in flight. Seen live: a restart re-took stopped works
     # the server still had running.
@@ -155,10 +155,74 @@ defmodule Workflow.Run do
     end
   end
 
-  defp paused?(%{"root" => root, "id" => id}),
-    do: match?(%{"reason" => @paused}, Checkout.stopped(root, id))
+  # Paused by the manager, or held by the server (`hold/2`).
+  defp paused?(%{"root" => root, "id" => id}) do
+    match?(%{"reason" => @paused}, Checkout.stopped(root, id)) or
+      is_binary(Checkout.held(root, id))
+  end
 
   defp paused?(_work), do: false
+
+  @doc """
+  The server holds the work `id` (its `hold` event: a build whose story turned
+  stub on main, issue 1231c2aa): whatever runs on it is ended, and it is kept
+  at its step with its copy, out of flight, so nothing of it is promoted. The
+  server can refuse an approval, but a build promotes here, on this machine, so
+  the hold holds only if the loop obeys it. Its record is not told stopped: the
+  server keeps it held. `unhold/1` carries it on.
+  """
+  @spec hold(String.t(), String.t() | nil) :: :ok | :none
+  def hold(id, note) do
+    with "" <> repo <- (Workflow.Manager.configured() || %{})["repo"] do
+      Checkout.hold(repo, id, note)
+
+      with %{} = work <- Enum.find(read_works(works_dir()), &(&1["id"] == id)),
+           root = work["root"] || Checkout.root(repo, id),
+           true <- File.dir?(root) do
+        work = Map.put_new(work, "root", root)
+        step = with %{step: %{name: name}} <- look(work), do: name, else: (_ -> "work")
+        # Kept before what runs is ended, so the one watching it knows why it went down.
+        Checkout.stop(root, id, step, Checkout.held(repo, id))
+        end_turns(root)
+        Logger.warning("[Workflow #{id}] #{Checkout.held(repo, id)}, at #{step}")
+        say(work, "#{Checkout.held(repo, id)}, at #{step}")
+        # No report: one of a stopped work would end the server's hold as stopped.
+        unfly(work, nil)
+        close_browser(id)
+      end
+
+      :ok
+    else
+      _no_repo -> :none
+    end
+  end
+
+  @doc "The server's hold on the work `id` is lifted: it carries on from the step it was held at."
+  @spec unhold(String.t()) :: :ok | :none
+  def unhold(id) do
+    with "" <> repo <- (Workflow.Manager.configured() || %{})["repo"],
+         "" <> _held <- Checkout.held(repo, id) do
+      Checkout.release(repo, id)
+      root = Checkout.root(repo, id)
+
+      with true <- File.dir?(root),
+           false <- Enum.any?(read_works(works_dir()), &(&1["id"] == id)),
+           %{"kind" => _} = kept <- Checkout.kept(root, id) do
+        Logger.info("[Workflow #{id}] released by the server")
+
+        work =
+          kept
+          |> Map.merge(Map.take(Workflow.Manager.configured(), ["repo", "project", "agents"]))
+          |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+        if slot?(), do: start_claimed(work), else: wait_for_slot(work)
+      end
+
+      :ok
+    else
+      _not_held -> :none
+    end
+  end
 
   # A task the manager writes itself: its copy is made and no agent is put on
   # it. The manager commits there and resumes it, and it goes on to its checks
@@ -190,7 +254,7 @@ defmodule Workflow.Run do
 
   # Read from the main copy where there is one: an owned checkout is gone once stopped.
   defp cancelled?(%{"id" => id} = work),
-    do: Checkout.cancelled?(work["repo"] || work["root"], id)
+    do: Checkout.cancelled?(work["repo"] || work["root"], id, work["kind"])
 
   # A work that names a repository but no root of its own gets a worktree checkout
   # cut beside it, reusing one already made for the same id. A work with a root
@@ -419,6 +483,9 @@ defmodule Workflow.Run do
   `/works/:id/events`. Answers `:ok`, or `:none` with no copy for `id`.
   """
   @spec event(String.t(), String.t(), term()) :: :ok | :none
+  def event(id, "hold", %{"status" => "held"} = payload), do: hold(id, payload["note"])
+  def event(id, "hold", %{"status" => "released"}), do: unhold(id)
+
   def event(id, name, payload) do
     case waiting(id) do
       nil ->
@@ -1359,6 +1426,19 @@ defmodule Workflow.Run do
   defp pulled(%{"work" => %{} = record}), do: [record]
   defp pulled(_none), do: []
 
+  @doc """
+  Starts a work this loop holds the server's claim on (pushed, recovered or run
+  directly) as a pulled one is: kept in flight first, so however its start ends
+  (it landed already, it was stopped for good, its start died) its record is
+  told, never left running with nothing run.
+  """
+  @spec start_claimed(map()) :: :ok
+  def start_claimed(work) do
+    fly(work)
+    start_pulled(work, 2)
+    :ok
+  end
+
   defp run_pulled(%{"id" => id} = record) do
     Logger.info("[Workflow #{id}] pulled from the queue")
     work = record |> Workflow.Works.work() |> Map.put("pulled", true)
@@ -1373,8 +1453,13 @@ defmodule Workflow.Run do
   # fails is tried once more, then the work is reported stopped, never left
   # silent.
   defp start_pulled(%{"id" => id} = work, tries) do
-    # Not runnable after all: it holds no slot.
-    with {status, _agent} when status in [:none, :cancelled] <- start(work), do: land(work)
+    # Not runnable after all (stopped for good here, or no repository): it
+    # holds no slot, and its record is told so. Seen live: a claim the loop
+    # would not run was held in silence, and its record stayed running.
+    with {status, _agent} when status in [:none, :cancelled] <- start(work) do
+      Workflow.Report.queued(work, "stopped")
+      land(work)
+    end
   catch
     kind, why ->
       Logger.warning(
@@ -1464,6 +1549,17 @@ defmodule Workflow.Run do
 
     unless Enum.any?(story_works(), &(&1["id"] == behind)), do: release(behind)
     :ok
+  end
+
+  @doc """
+  The names of every work this loop holds: in flight, queued, waiting for a
+  slot, or stopped or waiting on its owner with its copy still here. What a
+  server is told as the loop's `state` (`Workflow.Server`).
+  """
+  @spec held_names() :: [String.t()]
+  def held_names do
+    kept = for work <- story_works() ++ read_works(slot_dir()), do: work["id"]
+    Enum.uniq(kept ++ Checkout.copies((Workflow.Manager.configured() || %{})["repo"]))
   end
 
   @doc """

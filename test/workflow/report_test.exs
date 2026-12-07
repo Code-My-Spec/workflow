@@ -142,6 +142,30 @@ defmodule Workflow.ReportTest do
     refute_receive {:report, _}, 100
   end
 
+  # Issue 845b98ef. Seen live: a server the loop only reports to kept a work
+  # running, and alerting, a week after the loop stopped it.
+  test "a join on a line that only reports tells that server the works the loop holds",
+       %{main: main} do
+    work = issue(main)
+    File.mkdir_p!(Workflow.Run.works_dir())
+    File.write!(Path.join(Workflow.Run.works_dir(), "i1.json"), Jason.encode!(work))
+
+    # One stopped, waiting on its owner: in flight nowhere, its copy still here.
+    Application.put_env(:workflow, :manager, %{"repo" => main})
+
+    {_, 0} =
+      System.cmd("git", ["worktree", "add", "-q", "-b", "issue/i2", main <> "-i2"],
+        cd: main,
+        stderr_to_stdout: true
+      )
+
+    socket = Slipstream.new_socket() |> Slipstream.Socket.assign(:topic, "loop:p1")
+    assert {:ok, _socket} = Workflow.Server.handle_join("loop:p1", %{}, socket)
+
+    assert_receive {:push, "state", %{"works" => names}}
+    assert Enum.sort(names) == ["i1", "i2"]
+  end
+
   test "loop-reports-to-server: start reports a journey file with no work as not started",
        %{tmp_dir: dir} do
     journey = "id: j1\nkind: journey\ntitle: Signing up\ntext: |-\n  x\nstages: []\n"

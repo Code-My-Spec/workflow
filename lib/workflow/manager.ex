@@ -617,8 +617,13 @@ defmodule Workflow.Manager do
           not is_binary(manager["repo"]) ->
             {:ok, "Refused: there is no repository configured. Nothing was resumed."}
 
-          Checkout.cancelled?(manager["repo"], id) ->
+          Checkout.cancelled?(manager["repo"], id, kind) ->
             {:ok, "#{id}: it was stopped for good, and never runs again."}
+
+          held = Checkout.held(manager["repo"], id) ->
+            {:ok,
+             "#{id}: #{held}. Nothing was resumed: it carries on by itself when the server " <>
+               "releases it."}
 
           not File.dir?(root) ->
             {:ok, absent(manager, kind, id) <> " Nothing was resumed."}
@@ -1152,7 +1157,7 @@ defmodule Workflow.Manager do
   defp handed(input, manager) do
     cond do
       # Stopped for good: nothing of it, its file included, comes back.
-      Checkout.cancelled?(manager["repo"], input["id"]) ->
+      Checkout.cancelled?(manager["repo"], input["id"], input["kind"]) ->
         {:ok, "#{input["id"]}: it was stopped for good, and never runs again."}
 
       # A kind with no template (devops is run by CI tooling, not the loop).
@@ -1648,7 +1653,7 @@ defmodule Workflow.Manager do
       is_nil(Checkout.landing(repo)) ->
         none
 
-      Checkout.cancelled?(repo, id) ->
+      Checkout.cancelled?(repo, id, kind) ->
         "#{none} It was stopped for good, and never runs again."
 
       Checkout.landed?(repo, kind, id) ->

@@ -67,6 +67,8 @@ defmodule Workflow.ConfigFile do
   not valid JSON stops the boot with a message naming it.
   """
 
+  require Logger
+
   @keys ["manager", "recipients", "push", "server", "servers"]
 
   @doc "Where the file is read from."
@@ -90,12 +92,12 @@ defmodule Workflow.ConfigFile do
   """
   @spec read(String.t(), (atom() -> boolean())) :: {:ok, map()} | {:error, String.t()}
   def read(file, given? \\ fn _key -> false end) do
-    case File.read(file) do
+    case read_file(file) do
       {:error, :enoent} ->
         {:ok, %{}}
 
       {:error, reason} ->
-        {:error, "cannot read config file #{file}: #{:file.format_error(reason)}"}
+        {:error, "cannot read config file #{file}: #{why(reason)}"}
 
       {:ok, body} ->
         case Jason.decode(body) do
@@ -176,19 +178,54 @@ defmodule Workflow.ConfigFile do
   end
 
   defp instructions("" <> brief, file, false) do
-    case File.read(brief) do
+    case read_file(brief) do
       {:ok, text} ->
         {:ok, strip_front_matter(text)}
 
       {:error, reason} ->
-        {:error,
-         "cannot read instructions file #{brief} named in #{file}: " <>
-           "#{:file.format_error(reason)}"}
+        {:error, "cannot read instructions file #{brief} named in #{file}: #{why(reason)}"}
     end
   end
 
   defp instructions(_other, file, false),
     do: {:error, "config file #{file}: \"instructions\" must be the path of a file"}
+
+  @permission "macOS may be holding the read for a permission prompt (a file on a " <>
+                "removable or protected volume): allow the loop in System Settings, " <>
+                "Privacy & Security, Files and Folders or Full Disk Access"
+
+  @doc """
+  Reads a file the loop cannot start without, and never waits on it in silence:
+  each `every` ms it is still unread a line says so, and after `tries` of them
+  it is given up as `{:error, :etimedout}`. Seen live (issue 59ce03c2): after an
+  upgrade macOS held the read of an instructions file on an external drive for
+  a permission prompt nobody saw; the service read as started, logged nothing,
+  and every project's works on the machine stopped.
+  """
+  @spec read_file(String.t(), (String.t() -> term()), pos_integer(), pos_integer()) :: term()
+  def read_file(path, read \\ &File.read/1, every \\ 10_000, tries \\ 12) do
+    task = Task.async(fn -> read.(path) end)
+    awaited(task, path, every, tries)
+  end
+
+  defp awaited(task, _path, _every, 0) do
+    Task.shutdown(task, :brutal_kill)
+    {:error, :etimedout}
+  end
+
+  defp awaited(task, path, every, tries) do
+    case Task.yield(task, every) do
+      {:ok, answer} ->
+        answer
+
+      nil ->
+        Logger.warning("[Workflow.ConfigFile] still waiting to read #{path}: #{@permission}.")
+        awaited(task, path, every, tries - 1)
+    end
+  end
+
+  defp why(:etimedout), do: "it was not read in time. " <> @permission
+  defp why(reason), do: to_string(:file.format_error(reason))
 
   # What `just package` put at the running release's root (`RELEASE_ROOT`), found
   # at each boot, so it follows the installed version across upgrades.

@@ -105,7 +105,7 @@ defmodule Workflow.Works do
   def direct(%{"id" => id} = record) do
     with false <- Enum.any?(Run.story_works(), &(&1["id"] == id)),
          {:ok, work} <- claim(record) do
-      Run.start(Map.put(work, "direct", true))
+      Run.start_claimed(Map.put(work, "direct", true))
     end
 
     :ok
@@ -115,14 +115,28 @@ defmodule Workflow.Works do
   Every work this loop has claimed and the server still holds open, run on from
   the step its record shows; one the loop already keeps (in flight or queued)
   is left to it. Asked once, at the line's first join.
+
+  Those of them stopped for good here, each by its kind, are named back to the
+  server as `"stopped"`, which stops their records, and are not run. Seen live:
+  some 114 works stopped here on 2026-12-05 stayed running on the server and
+  were given a copy again at each restart.
   """
   @spec recover() :: :ok
   def recover do
     case Workflow.Server.call("claimed", %{}) do
       {:ok, %{"works" => records}} when is_list(records) ->
         kept = MapSet.new(Run.story_works(), & &1["id"])
+        repo = here()["repo"]
 
-        for %{"id" => "" <> id, "status" => status} = record <- records,
+        {stopped, open} =
+          records
+          |> Enum.filter(&match?(%{"id" => "" <> _, "status" => _}, &1))
+          |> Enum.split_with(&Workflow.Checkout.cancelled?(repo, &1["id"], &1["kind"]))
+
+        if stopped != [],
+          do: Workflow.Server.call("claimed", %{"stopped" => Enum.map(stopped, & &1["id"])})
+
+        for %{"id" => id, "status" => status} = record <- open,
             status in ["queued", "running"],
             id not in kept do
           Logger.info("[Workflow #{id}] recovered from its record at #{record["step"] || status}")
@@ -144,8 +158,8 @@ defmodule Workflow.Works do
   # the machine has a slot, else waits for one. Seen live: a restart started all
   # 21 claimed works at once against a cap of 5, and the machine ground to a halt.
   defp run(%{"behind" => "" <> _} = work), do: Run.queue(work)
-  defp run(%{"direct" => true} = work), do: Run.start(work)
-  defp run(work), do: if(Run.slot?(), do: Run.start(work), else: Run.wait_for_slot(work))
+  defp run(%{"direct" => true} = work), do: Run.start_claimed(work)
+  defp run(work), do: if(Run.slot?(), do: Run.start_claimed(work), else: Run.wait_for_slot(work))
 
   @doc """
   The work a record says, run here with the manager's repository, project and

@@ -251,22 +251,76 @@ defmodule Workflow.Checkout do
   end
 
   @doc """
-  Marks the work for `id` stopped for good, in the git directory of `repo` (so
-  the mark outlives its checkout). Unlike `stop/4`, handing it in again does not
-  clear it.
+  Marks the `kind` work for `id` stopped for good, in the git directory of
+  `repo` (so the mark outlives its checkout). Unlike `stop/4`, handing it in
+  again does not clear it. Kept by kind (issue 08376f0b): seen live, specify
+  works stopped under ids that journeys were later queued with, and the loop
+  claimed the journeys and would not run them. With no `kind`, as a mark made
+  before kinds were kept is, it stops every kind under the id.
   """
-  @spec cancel(String.t(), String.t()) :: :ok
-  def cancel(repo, id) do
-    update(repo, id, &Map.put(&1, "cancelled", %{"at" => now()}))
+  @spec cancel(String.t(), String.t(), String.t() | nil) :: :ok
+  def cancel(repo, id, kind \\ nil) do
+    update(repo, id, fn kept ->
+      kinds =
+        case {kept["cancelled"], kind} do
+          {_any, nil} -> nil
+          {%{"kinds" => [_ | _] = kinds}, kind} -> Enum.uniq(kinds ++ [kind])
+          {%{}, _kind} -> nil
+          {nil, kind} -> [kind]
+        end
+
+      Map.put(kept, "cancelled", %{"at" => now(), "kinds" => kinds})
+    end)
+
     :ok
   end
 
-  @doc "Whether the work for `id` was stopped for good; false where `dir` is no git checkout."
-  @spec cancelled?(String.t() | nil, String.t()) :: boolean()
-  def cancelled?(dir, id) do
+  @doc """
+  Whether the `kind` work for `id` was stopped for good (any kind's, with no
+  `kind`); false where `dir` is no git checkout.
+  """
+  @spec cancelled?(String.t() | nil, String.t(), String.t() | nil) :: boolean()
+  def cancelled?(dir, id, kind \\ nil) do
     is_binary(dir) and File.dir?(dir) and
       match?({:ok, _}, git(dir, ~w(rev-parse --path-format=absolute --git-common-dir))) and
-      Map.has_key?(results(dir, id), "cancelled")
+      case results(dir, id)["cancelled"] do
+        %{"kinds" => [_ | _] = kinds} -> is_nil(kind) or kind in kinds
+        %{} -> true
+        nil -> false
+      end
+  end
+
+  @doc "The ids of the works that have a copy cut from `repo` (`root/2`); none where it is no git checkout."
+  @spec copies(String.t() | nil) :: [String.t()]
+  def copies(repo) do
+    with true <- is_binary(repo) and File.dir?(repo),
+         {:ok, listed} <- git(repo, ~w(worktree list --porcelain)) do
+      for "worktree " <> path <- String.split(listed, "\n"),
+          String.starts_with?(path, repo <> "-"),
+          do: String.replace_prefix(path, repo <> "-", "")
+    else
+      _none -> []
+    end
+  end
+
+  @doc """
+  The ids of the works stopped for good in `repo` (`cancel/2`); none where it is
+  no git checkout.
+  """
+  @spec cancelled(String.t() | nil) :: [String.t()]
+  def cancelled(repo) do
+    with true <- is_binary(repo) and File.dir?(repo),
+         {:ok, git_dir} <- git(repo, ~w(rev-parse --path-format=absolute --git-common-dir)),
+         dir = Path.join(git_dir, "workflow"),
+         {:ok, files} <- File.ls(dir) do
+      for file <- files,
+          Path.extname(file) == ".json",
+          {:ok, json} <- [File.read(Path.join(dir, file))],
+          {:ok, %{"cancelled" => _}} <- [Jason.decode(json)],
+          do: Path.basename(file, ".json")
+    else
+      _none -> []
+    end
   end
 
   @doc """
@@ -552,7 +606,7 @@ defmodule Workflow.Checkout do
   end
 
   @doc """
-  Forgets everything kept for the checkout's current tree, and the work's
+  Forgets everything kept for the work at any tree, and the work's
   `stopped`: for a work the server hands out anew, whose copy is cut at a tree
   an earlier run of it ended at. Seen live (2026-12-07): a plan handed in again
   while main had not moved found its own "promoted" at that tree, so its
@@ -561,8 +615,13 @@ defmodule Workflow.Checkout do
   @spec anew(String.t(), String.t()) :: :ok
   def anew(root, id) do
     with true <- is_binary(root) and File.dir?(root),
-         {:ok, tree} <- git(root, ~w(rev-parse HEAD^{tree})) do
-      update(root, id, &(&1 |> Map.delete("stopped") |> Map.delete(tree)))
+         {:ok, _tree} <- git(root, ~w(rev-parse HEAD^{tree})) do
+      # At every tree: a landed work is known by a "promoted" at any of them.
+      update(root, id, fn kept ->
+        kept
+        |> Map.delete("stopped")
+        |> Map.reject(fn {key, _at} -> key =~ ~r/\A[0-9a-f]{40,64}\z/ end)
+      end)
     end
 
     :ok
@@ -580,6 +639,43 @@ defmodule Workflow.Checkout do
   def resumed(root, id) do
     kept = resumes(root, id) ++ [System.os_time(:second)]
     update(root, id, &Map.put(&1, "resumed", kept))
+    :ok
+  end
+
+  @held "held by the server"
+
+  @doc """
+  Keeps that the server holds the work for `id` (its `hold` event), in the git
+  directory of `repo`, until `release/2`.
+  """
+  @spec hold(String.t(), String.t(), String.t() | nil) :: :ok
+  def hold(repo, id, note) do
+    update(repo, id, &Map.put(&1, "held", %{"note" => note, "at" => now()}))
+    :ok
+  end
+
+  @doc "Why the server holds the work for `id`, in words, or nil while it does not."
+  @spec held(String.t() | nil, String.t()) :: String.t() | nil
+  def held(dir, id) do
+    with true <- is_binary(dir) and File.dir?(dir),
+         {:ok, _git_dir} <- git(dir, ~w(rev-parse --path-format=absolute --git-common-dir)),
+         %{"held" => %{} = held} <- results(dir, id) do
+      Enum.join([@held | List.wrap(held["note"])], ": ")
+    else
+      _not_held -> nil
+    end
+  end
+
+  @doc "Forgets the server's hold on the work for `id`, and the stop it was kept at for it."
+  @spec release(String.t(), String.t()) :: :ok
+  def release(repo, id) do
+    update(repo, id, fn kept ->
+      case kept do
+        %{"stopped" => %{"reason" => @held <> _}} -> Map.drop(kept, ["held", "stopped"])
+        kept -> Map.delete(kept, "held")
+      end
+    end)
+
     :ok
   end
 

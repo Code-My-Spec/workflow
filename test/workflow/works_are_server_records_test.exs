@@ -159,7 +159,15 @@ defmodule Workflow.WorksAreServerRecordsTest do
 
   defp answer("pull", payload, records), do: pull(Process.get(:shape), payload, records)
 
-  defp answer("claimed", _payload, records) do
+  defp answer("claimed", payload, records) do
+    # As the server does: those the loop names stopped are stopped, then listed out.
+    records =
+      Map.new(records, fn {id, record} ->
+        if id in (payload["stopped"] || []),
+          do: {id, %{record | "status" => "stopped"}},
+          else: {id, record}
+      end)
+
     works =
       for {_id, %{"claimed_by" => "loop-p1", "status" => status} = record} <- records,
           status not in ["done", "stopped"],
@@ -401,6 +409,144 @@ defmodule Workflow.WorksAreServerRecordsTest do
 
     assert_received {:server, "claimed", _}
     assert %{"i1" => %{"step" => "review", "status" => "running"}} = records(server)
+
+    stop(main)
+  end
+
+  # Issue 6dd7556b. Seen live: works stopped for good here stayed running on
+  # the server, and were given a copy again at each restart.
+  test "a restart names the works stopped for good to the server, and makes no copy for them",
+       %{main: main} do
+    test = self()
+    Checkout.cancel(main, "i1")
+
+    claimed = %{"claimed_by" => "loop-p1", "status" => "running", "step" => "fix"}
+    server = server([record(claimed), record(Map.put(claimed, "id", "i2"))])
+
+    Application.put_env(:workflow, :agents_run, fn _step, work ->
+      send(test, {:ran, work["id"]})
+      Process.sleep(:infinity)
+    end)
+
+    capture_log(fn ->
+      assert Workflow.Works.recover() == :ok
+      assert_receive {:ran, "i2"}, 10_000
+    end)
+
+    assert_received {:server, "claimed", %{"stopped" => ["i1"]}}
+    refute_received {:ran, "i1"}
+    refute File.dir?(Checkout.root(main, "i1"))
+    assert %{"i1" => %{"status" => "stopped"}, "i2" => %{"status" => "running"}} = records(server)
+
+    capture_log(fn ->
+      Workflow.Run.cancel(%{"kind" => "issue", "id" => "i2", "repo" => main})
+      Workflow.Settled.idle()
+    end)
+  end
+
+  # Issues 1ffcabef and 08376f0b. Seen live: the loop claimed a pushed work it
+  # would not run, and held the claim in silence: the record stayed running.
+  test "a pushed work the loop will not run, stopped for good here, is reported stopped",
+       %{main: main} do
+    Checkout.cancel(main, "i1")
+    server = server([record(%{})])
+
+    capture_log(fn ->
+      assert Workflow.Works.taken(record(%{})) == :ok
+      assert_receive {:updated, %{"id" => "i1", "status" => "stopped"}}, 10_000
+    end)
+
+    assert %{"i1" => %{"status" => "stopped"}} = records(server)
+    refute File.dir?(Checkout.root(main, "i1"))
+    refute Enum.any?(Workflow.Run.story_works(), &(&1["id"] == "i1"))
+  end
+
+  # Issue 08376f0b. Seen live: specify works stopped for good under ids that
+  # journeys were later queued with; the loop claimed a journey and ran nothing.
+  test "a work stopped for good stops its own kind under that id, not another kind's",
+       %{main: main} do
+    test = self()
+
+    capture_log(fn ->
+      Workflow.Run.cancel(%{"kind" => "specify", "id" => "i1", "repo" => main})
+    end)
+
+    assert Checkout.cancelled?(main, "i1", "specify")
+    refute Checkout.cancelled?(main, "i1", "issue")
+    assert Checkout.cancelled(main) == ["i1"]
+
+    server([record(%{})])
+
+    Application.put_env(:workflow, :agents_run, fn _step, work ->
+      send(test, {:ran, work["kind"], work["id"]})
+      Process.sleep(:infinity)
+    end)
+
+    capture_log(fn ->
+      assert Workflow.Works.taken(record(%{})) == :ok
+      assert_receive {:ran, "issue", "i1"}, 10_000
+    end)
+
+    assert File.dir?(Checkout.root(main, "i1"))
+
+    assert {:cancelled, nil} =
+             Workflow.Run.start(%{"kind" => "specify", "id" => "i1", "repo" => main})
+
+    stop(main)
+  end
+
+  # Issue 1231c2aa. The server can refuse an approval, but a build promotes on
+  # the loop's own machine: its hold holds only if the loop obeys it.
+  test "a work the server holds has its turn ended and is not promoted; released, it carries on and lands",
+       %{main: main} do
+    test = self()
+    server = server([record(%{})])
+
+    Application.put_env(:workflow, :agents_run, fn
+      %{name: "fix"}, work ->
+        send(test, {:fixing, self()})
+        # Held on the first turn; the turn after the release makes the fix.
+        if Application.get_env(:workflow, :released_in_test) do
+          commit(work["root"], "fix.txt", "fixed\n", "issue i1: the fix")
+          {%{}, nil}
+        else
+          Process.sleep(:infinity)
+        end
+
+      %{name: "review"}, _work ->
+        {%{"status" => "pass"}, nil}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :released_in_test) end)
+
+    capture_log(fn ->
+      Workflow.Server.handle_message("loop:p1", "work", record(%{}), Slipstream.new_socket())
+      assert_receive {:fixing, turn}, 10_000
+      ref = Process.monitor(turn)
+
+      held = %{"status" => "held", "note" => "the story turned stub"}
+      assert Workflow.Run.event("i1", "hold", held) == :ok
+
+      # Its turn is ended, it is out of flight with its copy kept, and nothing landed.
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 10_000
+      refute Enum.any?(Workflow.Run.story_works(), &(&1["id"] == "i1"))
+      assert File.dir?(Checkout.root(main, "i1"))
+      refute Checkout.landed?(main, "issue", "i1")
+      assert Checkout.held(main, "i1") == "held by the server: the story turned stub"
+      Workflow.Settled.idle()
+      refute Checkout.landed?(main, "issue", "i1")
+
+      # The record is not told stopped: the server keeps it held.
+      refute Enum.any?(updates(), &(&1["status"] == "stopped"))
+
+      Application.put_env(:workflow, :released_in_test, true)
+      assert Workflow.Run.event("i1", "hold", %{"status" => "released"}) == :ok
+      Workflow.Settled.idle()
+    end)
+
+    assert Checkout.held(main, "i1") == nil
+    assert Checkout.landed?(main, "issue", "i1")
+    assert %{"i1" => %{"step" => "ci"}} = records(server)
 
     stop(main)
   end

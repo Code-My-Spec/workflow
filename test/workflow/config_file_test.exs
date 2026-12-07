@@ -370,4 +370,24 @@ defmodule Workflow.ConfigFileTest do
     assert %{"result" => %{"tools" => listed}} = Jason.decode!(tools.resp_body)
     assert Enum.map(listed, & &1["name"]) == ["say", "inbox"]
   end
+
+  # Issue 59ce03c2. Seen live: macOS held the read of a file on an external
+  # drive for a permission prompt, and the loop's start waited on it, silent.
+  test "a file that is not read is said to be waited on, then given up, naming the permission" do
+    held = fn _path -> Process.sleep(:infinity) end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert Workflow.ConfigFile.read_file("/Volumes/x/brief.md", held, 20, 2) ==
+                 {:error, :etimedout}
+      end)
+
+    assert log =~ "still waiting to read /Volumes/x/brief.md"
+    assert log =~ "Full Disk Access"
+  end
+
+  test "a file read in time is answered as it is read" do
+    assert Workflow.ConfigFile.read_file("x", fn "x" -> {:ok, "text"} end, 1_000, 2) ==
+             {:ok, "text"}
+  end
 end

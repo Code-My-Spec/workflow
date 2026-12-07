@@ -364,6 +364,14 @@ defmodule Workflow.Server do
     if line() == self() and !socket.assigns[:started],
       do: Workflow.Project.task(fn -> Workflow.Works.recover() end)
 
+    # A line that only reports (`"servers"`) asks for no claimed works, so its
+    # server never learned which of them the loop still holds: each join tells
+    # it, as `state`, and it stops the rest. Seen live (issue 845b98ef): a local
+    # server kept a work running, and alerting, a week after the loop stopped
+    # it. `"server"`'s own line is told by `Workflow.Works.recover/0`.
+    if line() != self(),
+      do: send(self(), {:push, "state", %{"works" => Workflow.Run.held_names()}})
+
     {:ok, assign(socket, started: true, kept: [])}
   end
 
