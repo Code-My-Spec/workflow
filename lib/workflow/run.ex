@@ -1338,9 +1338,21 @@ defmodule Workflow.Run do
     # Switched in memory (`pulls/0`); `Workflow.Server.call/3` caps what is sent.
     with false <- pulls() == :off,
          true <- slot?(),
-         {:ok, reply} <- Workflow.Server.call("pull", %{"free" => free()}) do
+         {:ok, reply} <- asked(Workflow.Server.call("pull", %{"free" => free()})) do
       for %{"id" => "" <> _} = record <- pulled(reply), do: run_pulled(record)
     end
+  end
+
+  # A pull that brings nothing left no line, so "the loop never asked" and "the
+  # server gave nothing" read the same (seen live, 2026-12-07).
+  defp asked({:ok, reply} = answer) do
+    Logger.info("[Workflow] pull answered: #{length(pulled(reply))} works")
+    answer
+  end
+
+  defp asked(answer) do
+    Logger.info("[Workflow] pull not answered: #{inspect(answer)}")
+    answer
   end
 
   defp pulled(%{"works" => records}) when is_list(records), do: records
