@@ -44,22 +44,36 @@ defmodule Workflow.Works do
     case Workflow.Server.call("hand_in", record) do
       {:ok, %{"work" => %{"id" => ^id}}} -> :queued
       {:error, down} when down in @down -> :local
-      other -> resumed(id, other)
+      other -> resumed(work, other)
     end
   end
 
   # Seen live: a journey held after three identical sends could not be handed in
   # again, because the server keeps its unfinished record. A work the loop is not
   # running resumes on the record it already holds; the refusal stands otherwise.
-  defp resumed(id, refusal) do
+  defp resumed(%{"id" => id} = handed, refusal) do
     with false <- Enum.any?(Run.story_works(), &(&1["id"] == id)),
          {:ok, %{"work" => %{"id" => ^id} = record}} <-
            Workflow.Server.call("claim", %{"work" => id}) do
-      {:ok, work(record)}
+      {:ok, again(work(record), record, handed)}
     else
       _in_flight_or_not_ours -> refused(id, "hand_in", refusal)
     end
   end
+
+  # A record at ci has landed and only waits for its verdict: handed in again,
+  # it is a run of its own, with the words it is handed in with, from its first
+  # step. Seen live (2026-12-07): a plan handed in again with the manager's
+  # reason, while its last run waited on ci, was run as that record said it,
+  # with the old words, back at ci.
+  defp again(work, %{"step" => "ci"}, handed) do
+    work
+    |> Map.merge(Map.take(handed, ~w(text story title)))
+    |> Map.delete("turn")
+    |> Map.put("pulled", true)
+  end
+
+  defp again(work, _record, _handed), do: work
 
   @doc """
   Claims the server's `record` for this loop: `{:ok, work}`, the work to run as

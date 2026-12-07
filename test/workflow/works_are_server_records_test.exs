@@ -552,6 +552,42 @@ defmodule Workflow.WorksAreServerRecordsTest do
     end)
   end
 
+  # Seen live, 2026-12-07: a replan handed in while the plan's last run waited
+  # on ci ran as the old record said it: the old words, back at ci.
+  test "a work handed in again while its record waits on ci is a run of its own, with its new words" do
+    open = record(%{"id" => "plan-s1", "kind" => "plan", "workflow" => "plan", "step" => "ci"})
+    open = %{open | "subject" => %{"text" => "Plan s1."}, "status" => "running"}
+
+    pid =
+      spawn(fn ->
+        answer = fn
+          "hand_in" -> {:error, %{"reason" => "plan-s1 is not finished"}}
+          "claim" -> {:ok, %{"work" => open}}
+        end
+
+        for _ <- 1..2 do
+          receive do
+            {:"$gen_call", from, {:push, event, _payload}} ->
+              GenServer.reply(from, answer.(event))
+          end
+        end
+      end)
+
+    Process.register(pid, Workflow.Server)
+
+    assert {:ok, work} =
+             Workflow.Works.hand_in(%{
+               "kind" => "plan",
+               "id" => "plan-s1",
+               "story" => "s1",
+               "text" => "Plan s1 again: stage shipped is deferred."
+             })
+
+    assert work["text"] == "Plan s1 again: stage shipped is deferred."
+    assert work["pulled"] == true
+    refute Map.has_key?(work, "turn")
+  end
+
   # The first commands after a pull fail, `times` of them, then run as usual.
   defp failing_cmd(times) do
     {:ok, failures} = Agent.start_link(fn -> times end)
