@@ -100,7 +100,7 @@ defmodule Workflow.Agents do
     {:ok, provider} = provider(step, work)
     {:ok, decided} = Agent.start_link(fn -> %{} end)
 
-    {said, session, first?} = remembered(step, id)
+    {said, session, first?} = remembered(step, told(work))
 
     fresh = settled(provider, step, work)
     provider = resume(fresh, session)
@@ -186,7 +186,7 @@ defmodule Workflow.Agents do
       end
 
     with {_status, %{messages: messages} = ran} <- result,
-         do: remember(step, id, messages, session(ran))
+         do: remember(step, told(work), messages, session(ran))
 
     Logger.info("[Workflow #{id}] #{step.name} ended: #{outcome(result)} #{inspect(review)}")
 
@@ -201,22 +201,29 @@ defmodule Workflow.Agents do
   #
   # shortcut: a work's own conversations are this process's, so a restart starts
   # its agents cold; keep them with the work's results when that costs something.
-  defp remembered(%{agent: %{persistent: true}} = step, id) do
+  defp remembered(%{agent: %{persistent: true}} = step, told) do
     {said, session, works} =
       case File.read(lasting(step)) do
         {:ok, kept} -> :erlang.binary_to_term(kept)
         {:error, _none} -> {[], nil, []}
       end
 
-    {said, session, id not in works}
+    {said, session, told not in works}
   end
 
-  defp remembered(step, id) do
+  defp remembered(step, {id, _text}) do
     {said, session} =
       Agent.get(Workflow.Project.via(__MODULE__), &Map.get(&1, {id, step.actor}, {[], nil}))
 
     {said, session, said == []}
   end
+
+  # What a persistent agent is counted as told of a work: its id with its own
+  # text. Seen live (2026-12-07): a plan handed in again under the same id, with
+  # the manager's reason for the replan as its text, was not a first turn on
+  # that id, so the reason was never shown and the architect answered "the plan
+  # stands" four times. A work whose text has changed is told it again.
+  defp told(%{"id" => id} = work), do: {id, :erlang.phash2(text(work))}
 
   # A persistent agent's conversation is kept in a file beside the manager's, so
   # it outlives its works and the loop's restarts.
@@ -229,7 +236,7 @@ defmodule Workflow.Agents do
   # each open work is waiting on, the person's standing preferences) and the next
   # session starts from that in full. The system prompt also changes between an
   # interview's turn and a personas turn in this one conversation: accepted.
-  defp remember(%{agent: %{persistent: true}} = step, id, messages, session) do
+  defp remember(%{agent: %{persistent: true}} = step, told, messages, session) do
     works =
       case File.read(lasting(step)) do
         {:ok, kept} -> kept |> :erlang.binary_to_term() |> elem(2)
@@ -240,11 +247,11 @@ defmodule Workflow.Agents do
 
     File.write!(
       lasting(step),
-      :erlang.term_to_binary({messages, session, Enum.uniq([id | works])})
+      :erlang.term_to_binary({messages, session, Enum.uniq([told | works])})
     )
   end
 
-  defp remember(step, id, messages, session),
+  defp remember(step, {id, _text}, messages, session),
     do:
       Agent.update(
         Workflow.Project.via(__MODULE__),

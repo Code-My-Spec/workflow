@@ -167,6 +167,16 @@ defmodule Workflow.AgentsTest do
     assert third =~ "about the work one"
     refute third =~ "A tool library."
     assert length(opts[:messages]) == 2
+
+    # Handed in again under the same id with other words (a replan's reason):
+    # seen live, 2026-12-07, the reason was never shown. It is said, once.
+    Agents.run(step, work.("one", "Plan it again: stage shipped is deferred."))
+    assert_receive {:turn, fourth, _opts}, 1_000
+    assert fourth =~ "Plan it again: stage shipped is deferred."
+
+    Agents.run(step, work.("one", "Plan it again: stage shipped is deferred."))
+    assert_receive {:turn, fifth, _opts}, 1_000
+    refute fifth =~ "Plan it again"
   end
 
   test "a persistent agent whose session the CLI no longer has goes on in a fresh one, with the whole conversation",
