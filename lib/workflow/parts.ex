@@ -199,9 +199,38 @@ defmodule Workflow.Parts do
     ids = scenarios(work)
 
     %{named: named(work, id, word, ids), id: id}
+    |> Map.merge(deferred(work, word))
     |> Map.merge(committed(work, id, word, ids, snapshot))
     |> Map.put(key, work[Atom.to_string(key)])
   end
+
+  # The stages the architect's plan defers: a `per_criterion` entry with a
+  # `deferred` reason, by the stage's place in the journey's file. QA is not sent
+  # after a test for one. Seen live (2026-12-07): the plan said a journey's last
+  # stage waited on another story; QA was still asked for its walk, the reviewer
+  # failed the build for it, the coder took it out, QA put it back, and the work
+  # parked. A story's scenarios are not deferred here: `enforce` says which are built.
+  defp deferred(%{"root" => root, "id" => id} = work, "stage") do
+    here = Path.join(root, work["project"] || ".")
+
+    with {:ok, plan} <- File.read(Path.join(here, ".code_my_spec/plans/#{id}.json")),
+         {:ok, %{"per_criterion" => [_ | _] = placed}} <- Jason.decode(plan),
+         {:ok, journey} <- File.read(Path.join(here, ".code_my_spec/journeys/#{id}.yml")) do
+      waiting = for %{"id" => stage, "deferred" => "" <> why} <- placed, why != "", do: stage
+
+      numbers =
+        ~r/^\s*- id:\s*["']?([^\s"'#]+)/m
+        |> Regex.scan(journey)
+        |> Enum.with_index(1)
+        |> Enum.flat_map(fn {[_, stage], n} -> if stage in waiting, do: [n], else: [] end)
+
+      %{deferred: numbers}
+    else
+      _no_plan -> %{deferred: []}
+    end
+  end
+
+  defp deferred(_work, _word), do: %{}
 
   defp specify_note(n, snapshot, word, key) do
     parts = Map.fetch!(snapshot, key)
@@ -229,7 +258,8 @@ defmodule Workflow.Parts do
 
   defp next_unnamed(snapshot, key) do
     parts = Map.fetch!(snapshot, key)
-    Enum.find(1..length(parts)//1, &(&1 not in snapshot.named))
+    deferred = Map.get(snapshot, :deferred, [])
+    Enum.find(1..length(parts)//1, &(&1 not in snapshot.named and &1 not in deferred))
   end
 
   # No git: a part's tests are read straight off the tree that is checked out.

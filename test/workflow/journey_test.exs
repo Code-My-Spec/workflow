@@ -25,6 +25,60 @@ defmodule Workflow.JourneyTest do
     assert note =~ "j1: stage 1"
   end
 
+  # Seen live, 2026-12-07: the plan said the last stage waited on another story,
+  # QA was asked for its walk anyway, and QA and the coder undid each other.
+  @tag :tmp_dir
+  test "qa is not sent after a stage the architect's plan defers", %{tmp_dir: root} do
+    File.mkdir_p!(Path.join(root, ".code_my_spec/plans"))
+    File.mkdir_p!(Path.join(root, ".code_my_spec/journeys"))
+
+    File.write!(Path.join(root, ".code_my_spec/journeys/j1.yml"), """
+    slug: j1
+    stages:
+      - id: signs-up
+        done_when: "x"
+      - id: ships
+        done_when: "y"
+    """)
+
+    File.write!(
+      Path.join(root, ".code_my_spec/plans/j1.json"),
+      Jason.encode!(%{
+        "per_criterion" => [
+          %{"id" => "signs-up", "where" => "web"},
+          %{"id" => "ships", "where" => "ci", "deferred" => "waits on story g9zh6bma"}
+        ]
+      })
+    )
+
+    work = %{"id" => "j1", "root" => root, "stages" => ["a", "b"]}
+    assert %{deferred: [2]} = Journey.observe(work, %{head: "h", results: %{}})
+
+    found = %{"run" => %{"status" => "passed"}, "by" => %{"step" => "work"}}
+
+    snapshot = %{
+      id: "j1",
+      head: "h",
+      main: "trunk",
+      stages: ["a", "b"],
+      named: [1],
+      commits: 1,
+      results: %{"h" => found}
+    }
+
+    # With no deferral qa writes stage 2; with it, specify is done.
+    assert %{name: "specify", stage: 2} = Workflow.current(Journey, snapshot)
+
+    refute match?(
+             %{name: "specify"},
+             Workflow.current(Journey, Map.put(snapshot, :deferred, [2]))
+           )
+
+    # No plan, no deferral.
+    File.rm!(Path.join(root, ".code_my_spec/plans/j1.json"))
+    assert %{deferred: []} = Journey.observe(work, %{head: "h", results: %{}})
+  end
+
   test "the steps run in order, with the owner's approve between review and promote" do
     assert Enum.map(Journey.steps(), & &1.name) == [
              "specify",
