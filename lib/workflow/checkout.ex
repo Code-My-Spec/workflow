@@ -616,6 +616,41 @@ defmodule Workflow.Checkout do
     root |> update(id, &Map.delete(&1, "said")) |> Map.get("said", [])
   end
 
+  @earlier "(Said earlier, while another agent had the work; you have not been shown it.) "
+
+  @doc """
+  `heard/2` for the agent `actor`: what was said since the work was last taken,
+  and before that whatever was said while another agent had the work and this
+  one has not been shown, marked as said earlier. Each agent is shown each
+  thing once; the last ten are kept for the agents yet to see them.
+
+  Seen live (2026-12-07): the owner told a reviewer to hold a build, then
+  withdrew it three times while the work was with its coder. Only the coder was
+  shown the withdrawals, and the reviewer failed four passes on the hold.
+  """
+  @spec heard(String.t(), String.t(), atom() | String.t()) :: [String.t()]
+  def heard(root, id, actor) do
+    actor = to_string(actor)
+
+    was =
+      update(root, id, fn found ->
+        fresh = for text <- Map.get(found, "said", []), do: %{"text" => text, "heard" => [actor]}
+
+        kept =
+          for %{"heard" => heard} = one <- Map.get(found, "said_kept", []),
+              do: %{one | "heard" => Enum.uniq([actor | heard])}
+
+        found |> Map.delete("said") |> Map.put("said_kept", Enum.take(kept ++ fresh, -10))
+      end)
+
+    earlier =
+      for %{"text" => text, "heard" => heard} <- Map.get(was, "said_kept", []),
+          actor not in heard,
+          do: @earlier <> text
+
+    earlier ++ Map.get(was, "said", [])
+  end
+
   @doc "Writes each `{path, content}` and commits those that changed in one commit, or none if none did."
   @spec commit_files(String.t(), [{String.t(), String.t()}], String.t()) ::
           :ok | :unchanged | {:error, term()}

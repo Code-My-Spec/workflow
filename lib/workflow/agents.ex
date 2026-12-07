@@ -343,7 +343,7 @@ defmodule Workflow.Agents do
     # The work's own text, once: after that the agent has it.
     [
       step.note,
-      owner(work),
+      owner(step, work),
       review(step, work, snapshot),
       said == [] && text(work),
       said == [] && own(work),
@@ -364,15 +364,16 @@ defmodule Workflow.Agents do
 
   defp review(_step, _work, _snapshot), do: nil
 
-  # What the owner said to the work since its last turn, whichever agent this is.
-  defp owner(%{"id" => id, "root" => root}) do
-    case Checkout.heard(root, id) do
+  # What the owner said to the work since its last turn, and what it said while
+  # another agent had the work that this one has not been shown (`Checkout.heard/3`).
+  defp owner(step, %{"id" => id, "root" => root}) do
+    case Checkout.heard(root, id, step[:actor]) do
       [] -> nil
       said -> Enum.join(["From the work's owner:" | said], "\n\n")
     end
   end
 
-  defp owner(_work), do: nil
+  defp owner(_step, _work), do: nil
 
   # Seen live: a story in the story's shape (title, story, rules) has no text, so its
   # agents were shown its criteria alone, went to the story files for the story, and
