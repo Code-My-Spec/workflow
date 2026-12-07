@@ -527,6 +527,69 @@ defmodule Workflow.WorksAreServerRecordsTest do
     end)
   end
 
+  # The first commands after a pull fail, `times` of them, then run as usual.
+  defp failing_cmd(times) do
+    {:ok, failures} = Agent.start_link(fn -> times end)
+
+    Application.put_env(:workflow, :cmd, fn
+      command, _args, _opts when command in ["just", "agent-browser"] ->
+        {"", 0}
+
+      command, args, opts ->
+        if Agent.get_and_update(failures, &{&1 > 0, max(&1 - 1, 0)}),
+          do: raise("the disk went away"),
+          else: System.cmd(command, args, opts)
+    end)
+  end
+
+  # Seen live, 2026-12-07: a pulled work's start died and nothing ran it again.
+  test "a pulled work whose start fails is started again", %{main: main} do
+    test = self()
+    failing_cmd(1)
+
+    Application.put_env(:workflow, :agents_run, fn step, work ->
+      send(test, {:ran, step.name, work["id"]})
+      Process.sleep(:infinity)
+    end)
+
+    server([record(%{"id" => "i1"})], :works)
+
+    log =
+      capture_log(fn ->
+        Workflow.Run.next_in_slot()
+        assert_receive {:ran, _step, "i1"}, 10_000
+      end)
+
+    assert log =~ "[Workflow i1] not started after its pull"
+    assert log =~ "the disk went away"
+
+    capture_log(fn ->
+      Workflow.Run.cancel(%{"kind" => "issue", "id" => "i1", "repo" => main})
+      Workflow.Settled.idle()
+    end)
+  end
+
+  test "a pulled work whose start fails twice is reported stopped and holds no slot" do
+    test = self()
+    failing_cmd(2)
+
+    Application.put_env(:workflow, :agents_run, fn _step, work ->
+      send(test, {:ran, work["id"]})
+    end)
+
+    server([record(%{"id" => "i2"})], :works)
+
+    log =
+      capture_log(fn ->
+        Workflow.Run.next_in_slot()
+        Workflow.Settled.idle()
+      end)
+
+    assert log =~ "[Workflow i2] not started after its pull (0 more tries)"
+    refute_received {:ran, "i2"}
+    refute Enum.any?(Workflow.Run.story_works(), &(&1["id"] == "i2"))
+  end
+
   test "a parked work keeps its build slot in what a pull says is free" do
     dir = Workflow.Run.works_dir()
     File.mkdir_p!(dir)

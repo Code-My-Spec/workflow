@@ -1340,10 +1340,25 @@ defmodule Workflow.Run do
     work = Workflow.Works.work(record)
     fly(work)
 
-    Project.task(fn ->
-      # Not runnable after all: it holds no slot.
-      with {status, _agent} when status in [:none, :cancelled] <- start(work), do: land(work)
-    end)
+    Project.task(fn -> start_pulled(work, 2) end)
+  end
+
+  # Seen live (2026-12-07): a pulled work's start died, its file stayed, and
+  # nothing ran it again: the reconnect recovery leaves a kept work alone, so it
+  # sat "running" on the server for half an hour with no step. A start that
+  # fails is tried once more, then the work is reported stopped, never left
+  # silent.
+  defp start_pulled(%{"id" => id} = work, tries) do
+    # Not runnable after all: it holds no slot.
+    with {status, _agent} when status in [:none, :cancelled] <- start(work), do: land(work)
+  catch
+    kind, why ->
+      Logger.warning(
+        "[Workflow #{id}] not started after its pull (#{tries - 1} more tries): " <>
+          Exception.format_banner(kind, why, __STACKTRACE__)
+      )
+
+      if tries > 1, do: start_pulled(work, tries - 1), else: unfly(work, {"stopped", nil})
   end
 
   @doc """
