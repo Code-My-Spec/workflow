@@ -527,6 +527,31 @@ defmodule Workflow.WorksAreServerRecordsTest do
     end)
   end
 
+  # Seen live, 2026-12-07: a plan handed in again while main had not moved found
+  # its own "promoted" at that tree and was done in 17 seconds, its agent unasked.
+  test "a work pulled again at the tree an earlier run of it landed at is run from its first step",
+       %{main: main} do
+    test = self()
+    # What the earlier run left: promoted, at the tree main is still at.
+    Workflow.Checkout.record(main, "i1", "promote", %{"status" => "promoted"})
+    server([record(%{"id" => "i1"})], :works)
+
+    Application.put_env(:workflow, :agents_run, fn step, work ->
+      send(test, {:ran, step.name, work["id"]})
+      Process.sleep(:infinity)
+    end)
+
+    capture_log(fn ->
+      Workflow.Run.next_in_slot()
+      assert_receive {:ran, "fix", "i1"}, 10_000
+    end)
+
+    capture_log(fn ->
+      Workflow.Run.cancel(%{"kind" => "issue", "id" => "i1", "repo" => main})
+      Workflow.Settled.idle()
+    end)
+  end
+
   # The first commands after a pull fail, `times` of them, then run as usual.
   defp failing_cmd(times) do
     {:ok, failures} = Agent.start_link(fn -> times end)

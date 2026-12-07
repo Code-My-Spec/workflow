@@ -551,6 +551,23 @@ defmodule Workflow.Checkout do
     :ok
   end
 
+  @doc """
+  Forgets everything kept for the checkout's current tree, and the work's
+  `stopped`: for a work the server hands out anew, whose copy is cut at a tree
+  an earlier run of it ended at. Seen live (2026-12-07): a plan handed in again
+  while main had not moved found its own "promoted" at that tree, so its
+  architect was never asked and it was done in 17 seconds.
+  """
+  @spec anew(String.t(), String.t()) :: :ok
+  def anew(root, id) do
+    with true <- is_binary(root) and File.dir?(root),
+         {:ok, tree} <- git(root, ~w(rev-parse HEAD^{tree})) do
+      update(root, id, &(&1 |> Map.delete("stopped") |> Map.delete(tree)))
+    end
+
+    :ok
+  end
+
   @doc "When the work was resumed in the last hour, oldest first, in seconds."
   @spec resumes(String.t(), String.t()) :: [integer()]
   def resumes(root, id) do

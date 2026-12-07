@@ -558,7 +558,7 @@ defmodule Workflow.Run do
         {step, "stopped: #{note}"}
 
       owned ->
-        case owned!(owned, run, nil) do
+        case owned!(anew(owned), run, nil) do
           {_step, "started"} = started ->
             started
 
@@ -569,6 +569,16 @@ defmodule Workflow.Run do
         end
     end
   end
+
+  # A work the server handed out from its queue is a run of its own: what an
+  # earlier run of the same id left at this tree is not its (`Checkout.anew/2`).
+  # One read back after a restart (`Workflow.Works.recover/0`) keeps it all.
+  defp anew(%{"pulled" => true, "root" => root, "id" => id} = work) do
+    Checkout.anew(root, id)
+    Map.delete(work, "pulled")
+  end
+
+  defp anew(work), do: work
 
   defp owned!(work, run, landed) do
     # Whose turn it was when the service went down, kept in flight by `turn/5`.
@@ -1337,7 +1347,7 @@ defmodule Workflow.Run do
 
   defp run_pulled(%{"id" => id} = record) do
     Logger.info("[Workflow #{id}] pulled from the queue")
-    work = Workflow.Works.work(record)
+    work = record |> Workflow.Works.work() |> Map.put("pulled", true)
     fly(work)
 
     Project.task(fn -> start_pulled(work, 2) end)
