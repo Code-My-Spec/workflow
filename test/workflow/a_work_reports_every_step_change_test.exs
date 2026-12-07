@@ -69,7 +69,8 @@ defmodule Workflow.AWorkReportsEveryStepChangeTest do
     git(dir, ["commit", "-q", "-m", message])
   end
 
-  # A fake server line: each report it is handed is told the test as pushed.
+  # A fake server line: each report it is handed is told the test as pushed;
+  # a call (a pull) is answered at once with nothing, so none waits out its timeout.
   defp stand_in do
     test = self()
     pid = spawn_link(fn -> forward(test) end)
@@ -80,6 +81,10 @@ defmodule Workflow.AWorkReportsEveryStepChangeTest do
     receive do
       {:report, report} ->
         send(test, {:pushed, report})
+        forward(test)
+
+      {:"$gen_call", from, {:push, _event, _payload}} ->
+        GenServer.reply(from, {:error, %{"reason" => "none"}})
         forward(test)
     end
   end

@@ -5,6 +5,7 @@ defmodule Workflow.Application do
 
       Workflow.Supervisor
       ├── Workflow.Registry             names each project's processes
+      ├── Workflow.Turns                the product manager's and architect's turns running
       ├── Workflow.Project              the project at the top (`~/.workflow/config.json`)
       ├── Bandit                        served: the one local port, for every project
       ├── Workflow.Projects.Supervisor  served: a `Workflow.Project` per added project
@@ -84,6 +85,7 @@ defmodule Workflow.Application do
 
     [
       {Registry, keys: :unique, name: Workflow.Registry},
+      {Registry, keys: :duplicate, name: Workflow.Turns},
       {Workflow.Project, {nil, served != []}}
     ] ++ served
   end

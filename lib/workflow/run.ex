@@ -1319,23 +1319,55 @@ defmodule Workflow.Run do
     if agents, do: Map.put(work, "agents", agents), else: work
   end
 
-  # The queue is the server's: with a slot free, the loop asks for its next work
-  # and is given the top entry that is not held and whose `after` have all
-  # landed, or none. It is kept in flight before it is started, so the slot is
-  # taken at once. The loop keeps no queue of its own (John, 2026-11-29).
+  # The queue is the server's: with a slot free, the loop says what it has free
+  # (`free/0`) and is given what to run, each already claimed. Each is kept in
+  # flight before it is started, so its slot is taken at once. The loop keeps no
+  # queue of its own (John, 2026-11-29). An older server answers one `"work"`, a
+  # newer every work it hands out as `"works"`.
   defp next_queued do
     with true <- slot?(),
-         {:ok, %{"work" => %{"id" => id} = record}} <- Workflow.Server.call("pull", %{}) do
-      Logger.info("[Workflow #{id}] pulled from the queue")
-      work = Workflow.Works.work(record)
-      fly(work)
-
-      Project.task(fn ->
-        # Not runnable after all: it holds no slot.
-        with {status, _agent} when status in [:none, :cancelled] <- start(work), do: land(work)
-      end)
+         {:ok, reply} <- Workflow.Server.call("pull", %{"free" => free()}) do
+      for %{"id" => "" <> _} = record <- pulled(reply), do: run_pulled(record)
     end
   end
+
+  defp pulled(%{"works" => records}) when is_list(records), do: records
+  defp pulled(%{"work" => %{} = record}), do: [record]
+  defp pulled(_none), do: []
+
+  defp run_pulled(%{"id" => id} = record) do
+    Logger.info("[Workflow #{id}] pulled from the queue")
+    work = Workflow.Works.work(record)
+    fly(work)
+
+    Project.task(fn ->
+      # Not runnable after all: it holds no slot.
+      with {status, _agent} when status in [:none, :cancelled] <- start(work), do: land(work)
+    end)
+  end
+
+  @doc """
+  What this loop has free, told the server at each pull: `"build"`, the slots
+  free under the machine's cap, where a parked work keeps its own (John,
+  2026-12-06); and 1 each for `"product_manager"` and `"architect"` while no turn
+  of theirs runs here, else 0.
+  """
+  @spec free() :: %{String.t() => non_neg_integer()}
+  def free do
+    cap = (Workflow.Manager.configured() || %{})["cap"] || 3
+    {holding, cap} = Workflow.Machine.in_flight(cap, &holding/1)
+
+    %{
+      "build" => max(cap - holding, 0),
+      "product_manager" => if(turning?(:product), do: 0, else: 1),
+      "architect" => if(turning?(:architect), do: 0, else: 1)
+    }
+  end
+
+  # Works holding a build slot: every one in flight but those run directly.
+  defp holding(dir), do: Enum.count(read_works(dir), &(&1["direct"] != true))
+
+  defp turning?(actor), do: Registry.lookup(Workflow.Turns, {works_dir(), actor}) != []
 
   @doc """
   Queues `work` behind the work its `"behind"` names: kept under the works
@@ -1515,7 +1547,21 @@ defmodule Workflow.Run do
     end
   end
 
-  # `Agents.run/2`, or what a test puts in its place.
+  # `Agents.run/2`, or what a test puts in its place. A turn of the product
+  # manager or the architect is kept in `Workflow.Turns` while it runs, so a pull
+  # can tell the server whether that agent is free (`free/0`); it goes with its process.
+  # Groom does not count against the product manager.
+  defp agents_run(step, %{"kind" => "groom"} = work),
+    do: Application.get_env(:workflow, :agents_run, &Agents.run/2).(step, work)
+
+  defp agents_run(%{actor: actor} = step, %{"id" => id} = work)
+       when actor in [:product, :architect] do
+    {:ok, _owner} = Registry.register(Workflow.Turns, {works_dir(), actor}, id)
+    said = Application.get_env(:workflow, :agents_run, &Agents.run/2).(step, work)
+    Registry.unregister_match(Workflow.Turns, {works_dir(), actor}, id)
+    said
+  end
+
   defp agents_run(step, work),
     do: Application.get_env(:workflow, :agents_run, &Agents.run/2).(step, work)
 

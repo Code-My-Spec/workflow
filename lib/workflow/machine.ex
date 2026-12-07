@@ -29,14 +29,16 @@ defmodule Workflow.Machine do
   Writes this project, with its own `cap`, into the machine, and answers the
   works in flight on the machine and the machine's cap: `{flying, cap}`.
   """
-  @spec in_flight(pos_integer()) :: {non_neg_integer(), pos_integer()}
-  def in_flight(cap) do
+  @spec in_flight(pos_integer(), (String.t() -> non_neg_integer())) ::
+          {non_neg_integer(), pos_integer()}
+  def in_flight(cap, count \\ &Workflow.Run.running/1) do
     works = Workflow.Run.works_dir()
     projects = [%{"works_dir" => works, "cap" => cap} | others(works, cap)]
     projects = Enum.map(projects, &Map.put(&1, "cap", named(&1)))
 
-    # Each project's works holding a slot: a parked one holds none (`Workflow.Run.running/1`).
-    flying = projects |> Enum.map(&Workflow.Run.running(&1["works_dir"])) |> Enum.sum()
+    # Each project's works holding a slot, as `count` has it: by default a parked
+    # one holds none (`Workflow.Run.running/1`).
+    flying = projects |> Enum.map(&count.(&1["works_dir"])) |> Enum.sum()
 
     {flying, projects |> Enum.map(& &1["cap"]) |> Enum.min()}
   end

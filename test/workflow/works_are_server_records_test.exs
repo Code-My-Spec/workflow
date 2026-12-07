@@ -89,10 +89,18 @@ defmodule Workflow.WorksAreServerRecordsTest do
   # The server, stubbed: it holds the records, answers hand_in, claim and
   # claimed as notes/works_contract.md says, and updates a claimed record from
   # each report. Each message it is sent is told the test.
-  defp server(records) do
+  # `shape` is how it answers a pull: `:work`, one record, as an older server
+  # does; `:works`, every unclaimed one, as a newer one does.
+  defp server(records, shape \\ :work) do
     test = self()
     records = Map.new(records, &{&1["id"], &1})
-    pid = spawn_link(fn -> serve(test, records) end)
+
+    pid =
+      spawn_link(fn ->
+        Process.put(:shape, shape)
+        serve(test, records)
+      end)
+
     Process.register(pid, Workflow.Server)
     pid
   end
@@ -149,17 +157,7 @@ defmodule Workflow.WorksAreServerRecordsTest do
     end
   end
 
-  # The top of the queue, the first unclaimed record, is the puller's.
-  defp answer("pull", _payload, records) do
-    case Enum.find(Map.values(records), &is_nil(&1["claimed_by"])) do
-      nil ->
-        {{:error, %{"reason" => "none"}}, records}
-
-      record ->
-        record = %{record | "claimed_by" => "loop-p1"}
-        {{:ok, %{"work" => record}}, Map.put(records, record["id"], record)}
-    end
-  end
+  defp answer("pull", payload, records), do: pull(Process.get(:shape), payload, records)
 
   defp answer("claimed", _payload, records) do
     works =
@@ -171,6 +169,27 @@ defmodule Workflow.WorksAreServerRecordsTest do
   end
 
   defp answer(_event, _payload, records), do: {{:error, %{"reason" => "unknown"}}, records}
+
+  # Every unclaimed record is the puller's, from a newer server.
+  defp pull(:works, _payload, records) do
+    pulled =
+      for {_id, %{"claimed_by" => nil} = record} <- records,
+          do: %{record | "claimed_by" => "loop-p1", "status" => "running"}
+
+    {{:ok, %{"works" => pulled}}, Map.merge(records, Map.new(pulled, &{&1["id"], &1}))}
+  end
+
+  # The top of the queue, the first unclaimed record, is the puller's.
+  defp pull(:work, _payload, records) do
+    case Enum.find(Map.values(records), &is_nil(&1["claimed_by"])) do
+      nil ->
+        {{:error, %{"reason" => "none"}}, records}
+
+      record ->
+        record = %{record | "claimed_by" => "loop-p1"}
+        {{:ok, %{"work" => record}}, Map.put(records, record["id"], record)}
+    end
+  end
 
   defp records(server) do
     send(server, {:records, self()})
@@ -476,5 +495,85 @@ defmodule Workflow.WorksAreServerRecordsTest do
 
       Workflow.Settled.idle()
     end)
+  end
+
+  test "a pull tells the server what the loop has free, and runs every work a newer server hands out",
+       %{main: main} do
+    test = self()
+    server(for(id <- ["i1", "i2"], do: record(%{"id" => id})), :works)
+
+    Application.put_env(:workflow, :agents_run, fn step, work ->
+      send(test, {:ran, step.name, work["id"]})
+      Process.sleep(:infinity)
+    end)
+
+    capture_log(fn ->
+      Workflow.Run.next_in_slot()
+      assert_receive {:ran, _step, first}, 10_000
+      assert_receive {:ran, _step, second}, 10_000
+      assert Enum.sort([first, second]) == ["i1", "i2"]
+    end)
+
+    assert_received {:server, "pull",
+                     %{"free" => %{"build" => 3, "product_manager" => 1, "architect" => 1}}}
+
+    assert Workflow.Run.free()["build"] == 1
+
+    capture_log(fn ->
+      for id <- ["i1", "i2"],
+          do: Workflow.Run.cancel(%{"kind" => "issue", "id" => id, "repo" => main})
+
+      Workflow.Settled.idle()
+    end)
+  end
+
+  test "a parked work keeps its build slot in what a pull says is free" do
+    dir = Workflow.Run.works_dir()
+    File.mkdir_p!(dir)
+
+    File.write!(
+      Path.join(dir, "i9.json"),
+      Jason.encode!(%{"id" => "i9", "kind" => "issue", "parked" => true})
+    )
+
+    assert Workflow.Run.running() == 0
+    assert Workflow.Run.free()["build"] == 2
+  end
+
+  test "the product manager is not free while a turn of its own runs here; a groom's does not count",
+       %{main: main} do
+    test = self()
+
+    direct = fn id, kind ->
+      record(%{
+        "id" => id,
+        "kind" => kind,
+        "workflow" => kind,
+        "subject" => %{"text" => "Go."},
+        "direct" => true
+      })
+    end
+
+    server([direct.("triage-1", "triage"), direct.("groom-1", "groom")])
+
+    Application.put_env(:workflow, :agents_run, fn _step, work ->
+      send(test, {:free, work["id"], Workflow.Run.free()})
+      Process.sleep(:infinity)
+    end)
+
+    capture_log(fn ->
+      assert Workflow.Works.direct(direct.("groom-1", "groom")) == :ok
+      assert_receive {:free, "groom-1", %{"product_manager" => 1}}, 10_000
+
+      assert Workflow.Works.direct(direct.("triage-1", "triage")) == :ok
+      assert_receive {:free, "triage-1", %{"product_manager" => 0, "architect" => 1}}, 10_000
+
+      for {id, kind} <- [{"triage-1", "triage"}, {"groom-1", "groom"}],
+          do: Workflow.Run.cancel(%{"kind" => kind, "id" => id, "repo" => main})
+
+      Workflow.Settled.idle()
+    end)
+
+    assert Workflow.Run.free()["product_manager"] == 1
   end
 end
