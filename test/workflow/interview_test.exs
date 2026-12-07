@@ -125,7 +125,7 @@ defmodule Workflow.InterviewTest do
     rules:
       - rule: A person signs in
         scenarios:
-          - happy: They sign in
+          - happy_path: They sign in
     """)
 
     git.(["add", "-A"])
@@ -148,7 +148,7 @@ defmodule Workflow.InterviewTest do
     rules:
       - rule: A person signs in
         scenarios:
-          - happy: They sign in
+          - happy_path: They sign in
             enforce: "false"
     """)
 
@@ -165,7 +165,7 @@ defmodule Workflow.InterviewTest do
 
     specified =
       stub <>
-        "  - rule: A person signs in\n    scenarios:\n      - happy: They sign in\n        enforce: true\n"
+        "  - rule: A person signs in\n    scenarios:\n      - happy_path: They sign in\n        enforce: true\n"
 
     assert Interview.ready("story", {:ok, specified}) == :build
     assert Interview.ready("story", {:ok, String.replace(specified, "true", "false")}) == :unbuilt

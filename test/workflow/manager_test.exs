@@ -411,12 +411,12 @@ defmodule Workflow.ManagerTest do
           %{
             "id" => "x9m4c8tb",
             "enforce" => true,
-            "happy" => "An owner invites by email and the invite is sent."
+            "happy_path" => "An owner invites by email and the invite is sent."
           },
           %{
             "id" => "r5w2n7qa",
             "enforce" => true,
-            "fails" => "A member tries to invite and is told only owners can."
+            "failure_path" => "A member tries to invite and is told only owners can."
           }
         ]
       }
@@ -496,12 +496,12 @@ defmodule Workflow.ManagerTest do
           %{
             "id" => "x9m4c8tb",
             "enforce" => "true",
-            "happy" => "An owner invites by email and the invite is sent."
+            "happy_path" => "An owner invites by email and the invite is sent."
           },
           %{
             "id" => "r5w2n7qa",
             "enforce" => "true",
-            "fails" => "A member tries to invite and is told only owners can."
+            "failure_path" => "A member tries to invite and is told only owners can."
           }
         ]
       }

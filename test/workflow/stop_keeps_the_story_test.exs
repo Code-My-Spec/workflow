@@ -16,7 +16,7 @@ defmodule Workflow.StopKeepsTheStoryTest do
     - rule: Only an owner may invite.
       id: 7hd2k3pz
       scenarios:
-        - happy: An owner invites by email and the invite is sent.
+        - happy_path: An owner invites by email and the invite is sent.
           enforce: true
           id: x9m4c8tb
   """

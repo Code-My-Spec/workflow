@@ -5,8 +5,8 @@ story: >
 rules:
   - rule: Only a steward adds or changes a tool.
     scenarios:
-      - happy: A steward adds a ladder and members can see it.
+      - happy_path: A steward adds a ladder and members can see it.
         enforce: true
-      - fails: A member has no way to add a tool.
+      - failure_path: A member has no way to add a tool.
         enforce: false
 questions: []

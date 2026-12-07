@@ -317,7 +317,10 @@ defmodule Workflow.AgentsTest do
       "rules" => [
         %{
           "rule" => "Bids",
-          "scenarios" => [%{"happy" => "one wins", "enforce" => true}, %{"happy" => "cut"}]
+          "scenarios" => [
+            %{"happy_path" => "one wins", "enforce" => true},
+            %{"happy_path" => "cut"}
+          ]
         }
       ]
     }
@@ -337,7 +340,7 @@ defmodule Workflow.AgentsTest do
       "rules" => [
         %{
           "rule" => "Lots are listed",
-          "scenarios" => [%{"happy" => "a visitor sees them", "enforce" => true}]
+          "scenarios" => [%{"happy_path" => "a visitor sees them", "enforce" => true}]
         }
       ]
     }

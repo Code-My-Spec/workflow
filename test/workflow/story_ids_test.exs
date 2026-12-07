@@ -80,12 +80,12 @@ defmodule Workflow.StoryIdsTest do
             %{
               "id" => ids[:happy],
               "enforce" => "true",
-              "happy" => "An owner invites and the invite is sent."
+              "happy_path" => "An owner invites and the invite is sent."
             },
             %{
               "id" => ids[:fails],
               "enforce" => "true",
-              "fails" => "A member tries to invite and is refused."
+              "failure_path" => "A member tries to invite and is refused."
             }
           ]
         }

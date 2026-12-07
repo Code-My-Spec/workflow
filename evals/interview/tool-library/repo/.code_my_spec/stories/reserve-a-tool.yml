@@ -5,12 +5,12 @@ story: >
 rules:
   - rule: An available tool can be reserved by one member at a time.
     scenarios:
-      - happy: A member reserves an available drill and it moves to the hold shelf under their name.
+      - happy_path: A member reserves an available drill and it moves to the hold shelf under their name.
         enforce: true
-      - fails: A member tries to reserve a drill another member already holds and is told it is taken.
+      - failure_path: A member tries to reserve a drill another member already holds and is told it is taken.
         enforce: true
   - rule: A loan lasts 7 days from pickup.
     scenarios:
-      - happy: A member picks up a held drill on Monday and it is due the next Monday.
+      - happy_path: A member picks up a held drill on Monday and it is due the next Monday.
         enforce: false
 questions: []

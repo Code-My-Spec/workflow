@@ -210,7 +210,7 @@ defmodule Workflow.StoryFile do
           scenario = read_scenario(Enum.at(match, 1))
           [Map.update!(rule, "scenarios", &(&1 ++ [scenario])) | others]
 
-        # A scenario's other key (its id, or its happy or fails under its id).
+        # A scenario's other key (its id, or its happy_path or failure_path under its id).
         (match = Regex.run(~r/^        ([A-Za-z_]+): (.*)$/, line)) && rules != [] ->
           [_, key, value] = match
           [rule | others] = rules

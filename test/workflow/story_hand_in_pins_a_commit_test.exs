@@ -19,7 +19,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
       - rule: Only an owner may invite.
         id: 7hd2k3pz
         scenarios:
-          - happy: An owner invites by email and the invite is sent.
+          - happy_path: An owner invites by email and the invite is sent.
             enforce: true
             id: x9m4c8tb
     #{more}\
@@ -211,7 +211,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
 
     grown =
       story("As an owner I want to invite.") <>
-        "      - fails: A member tries to invite and is told only owners can.\n" <>
+        "      - failure_path: A member tries to invite and is told only owners can.\n" <>
         "        enforce: true\n" <>
         "        id: r5w2n7qa\n"
 
@@ -242,7 +242,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
     note = Workflow.Agents.message(step, work, [])
     assert note =~ "the difference between #{old} and #{new}"
     assert note =~ "`git diff #{old}..#{new} -- #{@path}`"
-    assert note =~ "+      - fails: A member tries to invite and is told only owners can."
+    assert note =~ "+      - failure_path: A member tries to invite and is told only owners can."
   end
 
   test "story-hand-in-pins-a-commit: criterion 6 - a hand-in naming an existing story file commits nothing, and neither does one carrying its text",
@@ -263,7 +263,7 @@ defmodule Workflow.StoryHandInPinsACommitTest do
       "rules" => [
         %{
           "rule" => "Anyone may leave.",
-          "scenarios" => [%{"enforce" => true, "happy" => "They leave."}]
+          "scenarios" => [%{"enforce" => true, "happy_path" => "They leave."}]
         }
       ]
     }

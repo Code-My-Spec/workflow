@@ -16,7 +16,7 @@ defmodule Workflow.StoryHandInFindsByIdTest do
       - rule: Each kind of work's steps come from a file.
         id: 7hd2k3pz
         scenarios:
-          - happy: A new kind of work needs a file.
+          - happy_path: A new kind of work needs a file.
             enforce: true
             id: x9m4c8tb
     """

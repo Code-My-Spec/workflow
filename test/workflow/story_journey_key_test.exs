@@ -14,7 +14,7 @@ defmodule Workflow.StoryJourneyKeyTest do
     "rules" => [
       %{
         "rule" => "Only an owner may invite.",
-        "scenarios" => [%{"happy" => "An owner invites by email and the invite is sent."}]
+        "scenarios" => [%{"happy_path" => "An owner invites by email and the invite is sent."}]
       }
     ],
     "questions" => []

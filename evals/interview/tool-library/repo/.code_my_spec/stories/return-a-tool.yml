@@ -5,10 +5,10 @@ story: >
 rules:
   - rule: A returned tool is available to reserve again.
     scenarios:
-      - happy: A member returns a drill and it shows as available.
+      - happy_path: A member returns a drill and it shows as available.
         enforce: true
   - rule: The member is emailed when their return is recorded.
     scenarios:
-      - happy: A member returns a drill and gets an email saying it was received.
+      - happy_path: A member returns a drill and gets an email saying it was received.
         enforce: false
 questions: []

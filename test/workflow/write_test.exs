@@ -12,7 +12,7 @@ defmodule Workflow.WriteTest do
   test "a story file is saved with the ids it lacks; one with an unmarked scenario is refused",
        %{tmp_dir: dir} do
     path = ".code_my_spec/stories/s1.yml"
-    story = "title: T\nrules:\n  - rule: R\n    scenarios:\n      - happy: works\n"
+    story = "title: T\nrules:\n  - rule: R\n    scenarios:\n      - happy_path: works\n"
 
     assert {:error, refused} = write(dir, path, story)
     assert refused =~ "scenario 1 of rule 1"
@@ -26,8 +26,25 @@ defmodule Workflow.WriteTest do
     assert %{"story_id" => <<_::binary-size(8)>>, "rules" => [%{"id" => _, "scenarios" => [s]}]} =
              saved
 
-    assert %{"id" => <<_::binary-size(8)>>, "enforce" => "false", "happy" => "works"} = s
+    assert %{"id" => <<_::binary-size(8)>>, "enforce" => "false", "happy_path" => "works"} = s
 
     assert {:ok, _said} = write(dir, "notes.yml", "anything")
+  end
+
+  test "a story file whose scenario puts its words under any key but happy_path or failure_path is refused",
+       %{tmp_dir: dir} do
+    path = ".code_my_spec/stories/s1.yml"
+
+    scenario =
+      &"title: T\nrules:\n  - rule: R\n    scenarios:\n      - #{&1}: words\n        enforce: true\n"
+
+    for key <- ["happy", "fails"] do
+      assert {:error, refused} = write(dir, path, scenario.(key))
+      assert refused =~ "`happy_path`"
+      assert refused =~ "scenario 1 of rule 1"
+      refute File.exists?(Path.join(dir, path))
+    end
+
+    assert {:ok, _said} = write(dir, path, scenario.("failure_path"))
   end
 end

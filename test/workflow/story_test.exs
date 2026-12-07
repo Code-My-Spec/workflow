@@ -255,17 +255,20 @@ defmodule Workflow.StoryTest do
         %{
           "rule" => "Only an owner may invite.",
           "scenarios" => [
-            %{"enforce" => true, "happy" => "An owner invites by email and the invite is sent."},
             %{
               "enforce" => true,
-              "fails" => "A member tries to invite and is told only owners can."
+              "happy_path" => "An owner invites by email and the invite is sent."
+            },
+            %{
+              "enforce" => true,
+              "failure_path" => "A member tries to invite and is told only owners can."
             }
           ]
         },
         %{
           "rule" => "An invite expires.",
           "scenarios" => [
-            %{"enforce" => true, "happy" => "An invite older than a week is refused."}
+            %{"enforce" => true, "happy_path" => "An invite older than a week is refused."}
           ]
         }
       ]

@@ -1543,8 +1543,8 @@ defmodule Workflow.Manager do
                 type: "object",
                 properties: %{
                   id: %{type: "string", description: "The scenario's id; generated when absent"},
-                  happy: %{type: "string"},
-                  fails: %{type: "string"},
+                  happy_path: %{type: "string", description: "The normal case"},
+                  failure_path: %{type: "string", description: "A way the rule is refused"},
                   enforce: %{
                     type: "boolean",
                     description:
