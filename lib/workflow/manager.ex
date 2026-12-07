@@ -1051,7 +1051,8 @@ defmodule Workflow.Manager do
     Alloy.Tool.inline(
       name: "send_message",
       description:
-        "Send a message through the server: `to` is manager, product, chat, work:<id>, or " <>
+        "Send a message through the server: `to` is manager, product_manager (the product " <>
+          "manager, who takes it as a work of its own), chat, work:<id>, or " <>
           "support (Code My Spec support); `reply_to` is the id of the message you answer.",
       input_schema: %{
         type: "object",

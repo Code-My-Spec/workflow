@@ -174,6 +174,21 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     assert {AlloyClaudeCode, %{provider_state: %{session_id: "s-0"}}} = opts[:provider]
   end
 
+  # Seen live, 2026-12-06: nine such asks were dropped as taken by nobody.
+  test "a message to the product manager is handed in as a work of its own, under either name" do
+    server_line()
+
+    for {id, to} <- [{"m1abcdefgh", "product"}, {"m2abcdefgh", "product_manager"}] do
+      Messages.received(message(id, "x1", "Rename the keys in two story files.", %{"to" => to}))
+      work = "ask-" <> String.slice(id, 0, 8)
+
+      assert_received {:called, "hand_in", %{"kind" => "interview", "id" => ^work} = record}
+      assert inspect(record) =~ "Rename the keys in two story files."
+      assert inspect(record) =~ "This is not from a person"
+      assert_received {:called, "read", %{"id" => ^id}}
+    end
+  end
+
   test "a new thread from the same project starts fresh, with that project's case notes" do
     server_line()
     ledger([note("n1", "x1", "X1 runs an old plugin.")])
@@ -296,11 +311,11 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     log =
       capture_log(fn ->
         Messages.received(message("m4", "x1", "hi", %{"to" => "work:w1"}))
-        Messages.received(message("m5", "x1", "hi", %{"to" => "product"}))
+        Messages.received(message("m5", "x1", "hi", %{"to" => "designer"}))
       end)
 
     assert log =~ "no work w1 to tell"
-    assert log =~ "nobody here takes \"product\""
+    assert log =~ "nobody here takes \"designer\""
     assert_received {:called, "read", %{"id" => "m4"}}
     assert_received {:called, "read", %{"id" => "m5"}}
   end

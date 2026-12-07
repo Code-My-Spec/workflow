@@ -30,15 +30,23 @@ defmodule Workflow.Messages do
   application's to replace, so tests touch no real socket and no real codex.
 
   The server also keeps a message store of its own, between projects' parties.
-  An address there is "manager", "product", "chat" or "work:<id>" of the
+  An address there is "manager", "product_manager", "chat" or "work:<id>" of the
   sender's own project, "support" for Code My Spec support, and, from support,
   "project:<id>/manager" or "project:<id>/chat". `send/4` sends one; the server
   pushes each one to this loop as `"message"`, handled by `received/1`: to
   support, to the manager, or to a work, each with the server's stamp of who
-  sent it on a line of its own above the text.
+  sent it on a line of its own above the text; one to the product manager is
+  handed in as an `interview` work `ask-<id>`, since it acts only in a work.
   """
 
   require Logger
+
+  @ask "This is not from a person. It is a message to you, the product manager, from the " <>
+         "party its first line names: an ask to correct or change story or journey files. " <>
+         "Do what it asks if it is yours to do, commit, and call `decide` with pass. Ask the " <>
+         "person only when doing it would change what the product does and the message does " <>
+         "not settle how; otherwise open no round. If it is not yours to do, change nothing " <>
+         "and say why in your `decide` note."
 
   @connect_timeout_ms 2_000
 
@@ -121,6 +129,29 @@ defmodule Workflow.Messages do
   defp route(%{"to" => "manager"} = message) do
     if Workflow.Manager.tell(stamped(message)) == nil,
       do: Logger.warning("[Workflow.Messages] #{message["id"]}: no manager to tell")
+  end
+
+  # Seen live (2026-12-06): nine asks from a project's manager to its product
+  # manager were logged as taken by nobody and dropped, and a build waited on
+  # them for an hour. The product manager acts only in a work, so an ask is
+  # handed in as one. The server's address is "product_manager"; the manager's
+  # tool said "product", which the server refuses, so both are taken here.
+  defp route(%{"to" => to, "id" => id} = message) when to in ~w(product product_manager) do
+    work = %{
+      "kind" => "interview",
+      "id" => "ask-" <> String.slice(to_string(id), 0, 8),
+      "text" => @ask <> "\n\n" <> stamped(message)
+    }
+
+    case Workflow.Works.hand_in(work) do
+      {:error, why} ->
+        Logger.warning(
+          "[Workflow.Messages] #{id}: not handed to the product manager: #{inspect(why)}"
+        )
+
+      _handed ->
+        :ok
+    end
   end
 
   defp route(%{"to" => "work:" <> id} = message) do
