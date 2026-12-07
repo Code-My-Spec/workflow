@@ -42,7 +42,9 @@ defmodule Workflow.Messages do
   require Logger
 
   @ask "This is not from a person. It is a message to you, the product manager, from the " <>
-         "party its first line names: an ask to correct or change story or journey files. " <>
+         "party its first line names: an ask to correct or change story or journey files, " <>
+         "or to remove or change an entry of the project's queue (`list_queue`, " <>
+         "`delete_queue_entry`, `update_queue_entry`), which changes no file. " <>
          "Do what it asks if it is yours to do, commit, and call `decide` with pass. Ask the " <>
          "person only when doing it would change what the product does and the message does " <>
          "not settle how; otherwise open no round. If it is not yours to do, change nothing " <>

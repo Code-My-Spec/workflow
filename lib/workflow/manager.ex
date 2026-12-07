@@ -984,7 +984,10 @@ defmodule Workflow.Manager do
       description:
         "Stop a work for good: no agent runs on it again and it never promotes. Its " <>
           "checkout and branch are removed. An issue's file is removed from the main " <>
-          "copy, committed; a story's file on main is left as it is.",
+          "copy, committed; a story's file on main is left as it is. This is for a work " <>
+          "this loop holds. A queue entry no loop has pulled, or one the queue shows " <>
+          "pulled that this loop does not hold, is the product manager's to remove or " <>
+          "stop: ask it with `send_message` to product_manager, naming the entry's id.",
       input_schema: %{
         type: "object",
         properties: %{id: %{type: "string"}, kind: %{type: "string", enum: Run.kinds()}},
