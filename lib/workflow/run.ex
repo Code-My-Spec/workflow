@@ -1335,7 +1335,9 @@ defmodule Workflow.Run do
   # queue of its own (John, 2026-11-29). An older server answers one `"work"`, a
   # newer every work it hands out as `"works"`.
   defp next_queued do
-    with true <- slot?(),
+    # Switched in memory (`pulls/0`); `Workflow.Server.call/3` caps what is sent.
+    with false <- pulls() == :off,
+         true <- slot?(),
          {:ok, reply} <- Workflow.Server.call("pull", %{"free" => free()}) do
       for %{"id" => "" <> _} = record <- pulled(reply), do: run_pulled(record)
     end
@@ -1369,6 +1371,50 @@ defmodule Workflow.Run do
       )
 
       if tries > 1, do: start_pulled(work, tries - 1), else: unfly(work, {"stopped", nil})
+  end
+
+  @doc """
+  Whether the calling process's project may pull, as switched in memory, never
+  on disk: `:off`, `:open`, or the project's caps. Used 2026-12-07, when the
+  server handed out work that was already done, to stop every pull and then
+  open them again a project and a worker at a time.
+
+    * `Application.put_env(:workflow, :pulls_off, true)`: every project off.
+    * `Application.put_env(:workflow, :pulls, %{"top" => %{"build" => 1}})`:
+      only the projects named may pull, each within its caps; one not named is
+      off. A project is named as its folder under `projects/`, the one at the
+      top as `"top"`. A worker with no cap is 0.
+    * Neither set: every project pulls as usual.
+  """
+  @spec pulls() :: :off | :open | map()
+  def pulls do
+    caps = Application.get_env(:workflow, :pulls)
+
+    cond do
+      Application.get_env(:workflow, :pulls_off, false) -> :off
+      is_map(caps) -> Map.get(caps, project_name(), :off)
+      true -> :open
+    end
+  end
+
+  defp project_name do
+    case Project.current() do
+      %{name: "" <> name} -> name
+      _top -> "top"
+    end
+  end
+
+  @doc """
+  `free` as a pull may say it under `caps`: `"build"` is the cap less the works
+  running in this project now, so a cap of 1 is one build at a time; any other
+  worker is the lesser of what is free and its cap.
+  """
+  @spec capped(map(), map()) :: map()
+  def capped(free, caps) do
+    Map.new(free, fn
+      {"build", n} -> {"build", n |> min((caps["build"] || 0) - running(works_dir())) |> max(0)}
+      {worker, n} -> {worker, min(n, caps[worker] || 0)}
+    end)
   end
 
   @doc """

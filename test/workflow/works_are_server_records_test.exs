@@ -588,6 +588,65 @@ defmodule Workflow.WorksAreServerRecordsTest do
     refute Map.has_key?(work, "turn")
   end
 
+  # Used 2026-12-07, when the server handed out work that was already done.
+  test "pulls can be switched off for every project, or opened for one within caps", %{main: main} do
+    test = self()
+    server(for(id <- ["i1", "i2"], do: record(%{"id" => id})), :works)
+
+    Application.put_env(:workflow, :agents_run, fn step, work ->
+      send(test, {:ran, step.name, work["id"]})
+      Process.sleep(:infinity)
+    end)
+
+    on_exit(fn ->
+      Application.delete_env(:workflow, :pulls_off)
+      Application.delete_env(:workflow, :pulls)
+    end)
+
+    Application.put_env(:workflow, :pulls_off, true)
+    assert Workflow.Run.pulls() == :off
+    capture_log(fn -> Workflow.Run.next_in_slot() end)
+    assert Workflow.Server.call("pull", %{"free" => Workflow.Run.free()}) == {:error, :pulls_off}
+    refute_received {:server, "pull", _}
+
+    # Another project is named, this one is not: still off.
+    Application.delete_env(:workflow, :pulls_off)
+    Application.put_env(:workflow, :pulls, %{"other" => %{"build" => 1}})
+    assert Workflow.Run.pulls() == :off
+    capture_log(fn -> Workflow.Run.next_in_slot() end)
+    refute_received {:server, "pull", _}
+
+    # Open at one build, nothing for the architect or the product manager.
+    Application.put_env(:workflow, :pulls, %{"top" => %{"build" => 1}})
+
+    # The stand-in hands out both whatever it is told is free; both are let
+    # start, so stopping them below finds none half-made.
+    capture_log(fn ->
+      Workflow.Run.next_in_slot()
+      assert_receive {:ran, _step, _first}, 10_000
+      assert_receive {:ran, _step, _second}, 10_000
+    end)
+
+    assert_received {:server, "pull",
+                     %{"free" => %{"build" => 1, "product_manager" => 0, "architect" => 0}}}
+
+    # One build runs: the cap is spent, and nothing is asked for.
+    capture_log(fn -> Workflow.Run.next_in_slot() end)
+    refute_received {:server, "pull", _}
+
+    # Off again, so a freed slot pulls nothing while the works are stopped.
+    Application.put_env(:workflow, :pulls_off, true)
+
+    capture_log(fn ->
+      for id <- ["i1", "i2"],
+          do: Workflow.Run.cancel(%{"kind" => "issue", "id" => id, "repo" => main})
+
+      Workflow.Settled.idle()
+    end)
+
+    refute_received {:server, "pull", _}
+  end
+
   # The first commands after a pull fail, `times` of them, then run as usual.
   defp failing_cmd(times) do
     {:ok, failures} = Agent.start_link(fn -> times end)

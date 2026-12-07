@@ -61,7 +61,31 @@ defmodule Workflow.Server do
   `{:error, why}` with no line, no reply in `timeout`, or a refusal.
   """
   @spec call(String.t(), map(), timeout()) :: {:ok, map()} | {:error, term()}
-  def call(event, payload, timeout \\ 15_000) do
+  def call(event, payload, timeout \\ 15_000)
+
+  # The loop's pulls as switched in memory (`Workflow.Run.pulls/0`): refused
+  # here when off, so a work ending in code loaded before the switch pulls
+  # nothing either, and sent within the project's caps when it has some.
+  def call("pull", payload, timeout) do
+    case Workflow.Run.pulls() do
+      :off ->
+        {:error, :pulls_off}
+
+      :open ->
+        pushed("pull", payload, timeout)
+
+      %{} = caps ->
+        free = Workflow.Run.capped(payload["free"] || %{}, caps)
+
+        if Enum.all?(free, fn {_worker, n} -> n == 0 end),
+          do: {:error, :pulls_off},
+          else: pushed("pull", Map.put(payload, "free", free), timeout)
+    end
+  end
+
+  def call(event, payload, timeout), do: pushed(event, payload, timeout)
+
+  defp pushed(event, payload, timeout) do
     case line() do
       nil -> {:error, :no_server}
       pid -> GenServer.call(pid, {:push, event, payload}, timeout)
