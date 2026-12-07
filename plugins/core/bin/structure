@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+"""Structure check for any language: does the code keep to its structure file?
+
+  structure check --references <file|-> [--file <structure file>] [--format sarif|json|text]
+  structure rust [--file <structure file>] [--format sarif|json|text]
+                 [--features <all|a,b>] [--scip <index file>]
+  either, with --plan <plan file> --changed <file list> [--story <story file>]:
+      the plan check instead
+
+The structure file (`.code_my_spec/architecture/structure.json`) is the same
+for every stack: the project's modules, each by the files (`paths`, globs) or
+names (`namespaces`) that belong to it, with what it `may_depend_on`, what it
+`exports`, and whether the modules may form a cycle. client_utils'
+`ClientUtils.Structure` holds the same rules for Elixir, and both are held to
+the same cases (client_utils `priv/structure_cases/cases.json`).
+
+`check` judges references some other tool found: a JSON list, each with
+`from_file`, `from_name`, `to_name` and, when known, `to_file`, `line` and
+`external` (the package a name outside the project belongs to).
+
+`rust` finds a Rust project's references itself, with rust-analyzer's index of
+the code (every use of every name, resolved, inferred ones included), and
+judges them. A name is its crate, modules and item joined by `::`
+(`my_app::server::users::User`); the crate's own tests, benches and examples
+are not judged.
+
+With `--plan`, a work's plan (`.code_my_spec/plans/<work id>.json`, what it
+`touches`) is judged instead: a file the work changed (`--changed`, a file of
+paths, one a line) in a module the plan does not touch is a violation.
+
+Prints the violations and exits 1 when there are any.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+DEFAULT_FILE = ".code_my_spec/architecture/structure.json"
+
+RULES = {
+    "not-allowed": "A module depends on a module its structure entry does not allow.",
+    "not-exported": "A module uses a name another module does not export.",
+    "cycle": "Modules depend on each other in a cycle.",
+    "forbidden-external": "A module uses an outside package its structure entry forbids.",
+    "unclassified": "A source file belongs to no module in the structure file.",
+    "stale-baseline": "A baseline entry no longer matches any violation.",
+    "invalid-structure": "The structure file names something that does not exist.",
+    "outside-plan": "A work changed a module its plan does not touch.",
+    "invalid-plan": "A plan touches something that is no module of the structure file.",
+}
+
+
+# --- the rules, the same for every stack -----------------------------------
+
+
+def wrap(value):
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def under(name, namespace):
+    """A name is under a namespace when it is it, or is below it by `.` or `::`."""
+    return name == namespace or name.startswith(namespace + ".") or name.startswith(namespace + "::")
+
+
+def is_export(export, name):
+    """An export is a name, or a name ending `.*` or `::*` for it and all under it."""
+    for ending in (".*", "::*"):
+        if export.endswith(ending):
+            return under(name, export[: -len(ending)])
+    return name == export
+
+
+def glob_match(glob, file):
+    """`**` any folders, `*` anything but a slash."""
+    pattern = re.escape(glob)
+    pattern = pattern.replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(pattern, file) is not None
+
+
+def module_of(structure, file, name):
+    """The module a file and name belong to: the longest namespace the name is
+    under, else the first module one of whose paths matches the file."""
+    best = None
+    for entry in wrap(structure.get("modules")):
+        for namespace in wrap(entry.get("namespaces")):
+            if isinstance(name, str) and under(name, namespace):
+                candidate = (len(namespace), entry["name"])
+                if best is None or candidate > best:
+                    best = candidate
+    if best:
+        return best[1]
+    if isinstance(file, str):
+        for entry in wrap(structure.get("modules")):
+            if any(glob_match(path, file) for path in wrap(entry.get("paths"))):
+                return entry["name"]
+    return None
+
+
+def violation(rule, message, file=None, line=None, source=None, target=None):
+    return {"rule": rule, "message": message, "file": file, "line": line, "from": source, "to": target}
+
+
+def parent(modules, name):
+    return (modules.get(name) or {}).get("parent")
+
+
+def ancestors(modules, name):
+    found = []
+    up = parent(modules, name)
+    while up is not None and up not in found:
+        found.append(up)
+        up = parent(modules, up)
+    return found
+
+
+def allowed(source, target, modules):
+    """A module may use its own children; a sibling or its parent only when it
+    names it; anything else when it or one of its ancestors names it."""
+    own = wrap((modules.get(source) or {}).get("may_depend_on"))
+    if parent(modules, target) == source:
+        return True
+    if parent(modules, target) == parent(modules, source) or parent(modules, source) == target:
+        return target in own
+    return any(
+        target in wrap((modules.get(name) or {}).get("may_depend_on"))
+        for name in [source] + ancestors(modules, source)
+    )
+
+
+def invalid(structure, modules):
+    found = []
+    for name, entry in modules.items():
+        up = entry.get("parent")
+        if isinstance(up, str) and up not in modules:
+            found.append(violation(
+                "invalid-structure",
+                f"{name} has the parent {up}, which is not a module of the structure file",
+                source=name, target=up))
+    for name, entry in modules.items():
+        for other in wrap(entry.get("may_depend_on")):
+            if other not in modules:
+                found.append(violation(
+                    "invalid-structure",
+                    f"{name} may depend on {other}, which is not a module of the structure file",
+                    source=name, target=other))
+    for name in ((structure.get("externals") or {}).get("forbidden_in") or {}):
+        if name not in modules:
+            found.append(violation(
+                "invalid-structure",
+                f"externals.forbidden_in names {name}, which is not a module of the structure file",
+                source=name))
+    return found
+
+
+def judge(edge, target, modules):
+    source = edge["from"]
+    exports = (modules.get(target) or {}).get("exports")
+    if not allowed(source, target, modules):
+        own = wrap((modules.get(source) or {}).get("may_depend_on"))
+        if not own:
+            may = "nothing"
+        elif len(own) <= 8:
+            may = ", ".join(own)
+        else:
+            may = f"{len(own)} modules, not this one"
+        return [violation(
+            "not-allowed",
+            f"{source} uses {edge['to_name']} of {target}; {source} may depend on {may}",
+            edge["from_file"], edge.get("line"), source, target)]
+    if isinstance(exports, list) and not any(is_export(e, edge["to_name"]) for e in exports):
+        return [violation(
+            "not-exported",
+            f"{source} uses {edge['to_name']}, which {target} does not export; "
+            f"it exports {', '.join(exports)}",
+            edge["from_file"], edge.get("line"), source, target)]
+    return []
+
+
+def judge_edge(edge, modules, structure):
+    source, target = edge["from"], edge["to"]
+    if source is None:
+        return []
+    if target is None:
+        package = edge.get("external")
+        if not isinstance(package, str):
+            return []
+        forbidden = ((structure.get("externals") or {}).get("forbidden_in") or {}).get(source) or []
+        if any(under(edge["to_name"], f) or f == package for f in forbidden):
+            return [violation(
+                "forbidden-external",
+                f"{source} uses {edge['to_name']}, which it may not",
+                edge["from_file"], edge.get("line"), source, package)]
+        return []
+    if source == target:
+        return []
+    # A name inside a nested module is also its ancestors' to give: the use
+    # stands when the module or any ancestor (but the user itself) both may be
+    # depended on and exports the name. Else the nearest one's refusal is told.
+    candidates = [target] + [a for a in ancestors(modules, target) if a != source]
+    refusals = [judge(edge, candidate, modules) for candidate in candidates]
+    return [] if [] in refusals else refusals[0]
+
+
+def cycles(structure, modules, edges):
+    if structure.get("acyclic") is not True:
+        return []
+    graph = {}
+    for edge in edges:
+        a, b = edge["from"], edge["to"]
+        if not (isinstance(a, str) and isinstance(b, str)) or a == b:
+            continue
+        if a in ancestors(modules, b) or b in ancestors(modules, a):
+            continue
+        graph.setdefault(a, [])
+        if b not in graph[a]:
+            graph[a].append(b)
+
+    def walk(start, at, path):
+        for following in graph.get(at, []):
+            if following == start:
+                yield list(path)
+            elif following not in path:
+                yield from walk(start, following, path + [following])
+
+    seen = []
+    for start in graph:
+        for cycle in walk(start, start, [start]):
+            least = cycle.index(min(cycle))
+            cycle = cycle[least:] + cycle[:least]
+            if cycle not in seen:
+                seen.append(cycle)
+    return [
+        violation(
+            "cycle",
+            "modules depend on each other in a cycle: " + " -> ".join(cycle + [cycle[0]]),
+            source=cycle[0])
+        for cycle in seen
+    ]
+
+
+def baseline(structure, found):
+    if structure.get("existing_violations") != "baseline":
+        return found
+    entries = wrap(structure.get("baseline"))
+
+    def accepted(v, entry):
+        return (
+            v["rule"] in ("not-allowed", "not-exported")
+            and v["from"] == entry.get("from")
+            and v["to"] == entry.get("to")
+            and (entry.get("file") is None or entry.get("file") == v["file"])
+        )
+
+    kept = [v for v in found if not any(accepted(v, e) for e in entries)]
+    for entry in entries:
+        if not any(accepted(v, entry) for v in found):
+            where = f" in {entry['file']}" if entry.get("file") else ""
+            kept.append(violation(
+                "stale-baseline",
+                f"the baseline accepts {entry.get('from')} -> {entry.get('to')}{where}, "
+                "which no longer happens: take the entry out",
+                source=entry.get("from"), target=entry.get("to")))
+    return kept
+
+
+def check(structure, references):
+    """The violations of the structure among the references, by file and line."""
+    modules = {entry["name"]: entry for entry in wrap(structure.get("modules"))}
+    edges = [
+        dict(
+            reference,
+            **{
+                "from": module_of(structure, reference.get("from_file"), reference.get("from_name")),
+                "to": module_of(structure, reference.get("to_file"), reference.get("to_name")),
+            },
+        )
+        for reference in references
+    ]
+    found = invalid(structure, modules)
+    for edge in edges:
+        if edge["from"] is None:
+            file = edge.get("from_file")
+            found.append(violation("unclassified", f"{file} belongs to no module of the structure file", file))
+    for edge in edges:
+        found.extend(judge_edge(edge, modules, structure))
+    found.extend(cycles(structure, modules, edges))
+
+    unique = []
+    for v in baseline(structure, found):
+        if v not in unique:
+            unique.append(v)
+    return sorted(unique, key=lambda v: (v["file"] or "", v["line"] or 0, v["rule"], v["message"]))
+
+
+def plan_check(structure, plan, changed, references):
+    """The violations of a work's plan among the files it changed: a changed
+    file in a module the plan's `touches` does not name. A plan that touches a
+    module touches the modules nested in it. A file's module is that of the
+    names the references show it defines, else the one its path says; a file
+    in no module (a test, a document) is not the plan's business."""
+    modules = {entry["name"]: entry for entry in wrap(structure.get("modules"))}
+    touches = wrap(plan.get("touches"))
+    names = {}
+    for reference in references:
+        names.setdefault(reference.get("from_file"), []).append(reference.get("from_name"))
+
+    found = [
+        violation(
+            "invalid-plan",
+            f"the plan touches {name}, which is not a module of the structure file",
+            target=name)
+        for name in touches if name not in modules
+    ]
+    may = ", ".join(touches) if touches else "nothing"
+    for file in dict.fromkeys(changed):
+        of = list(dict.fromkeys(module_of(structure, file, name) for name in names.get(file, [])))
+        for module in of or [module_of(structure, file, None)]:
+            if module is None or any(m in touches for m in [module] + ancestors(modules, module)):
+                continue
+            found.append(violation(
+                "outside-plan",
+                f"{file} is in {module}, which this work's plan does not touch; it touches {may}",
+                file, source=module))
+    return sorted(found, key=lambda v: (v["file"] or "", v["message"]))
+
+
+def sarif(violations):
+    results = []
+    for v in violations:
+        result = {"ruleId": v["rule"], "level": "error", "message": {"text": v["message"]}}
+        if v["file"]:
+            place = {"artifactLocation": {"uri": v["file"]}}
+            if v["line"]:
+                place["region"] = {"startLine": v["line"]}
+            result["locations"] = [{"physicalLocation": place}]
+        results.append(result)
+    return {
+        "version": "2.1.0",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "runs": [{
+            "tool": {"driver": {
+                "name": "structure",
+                "rules": [{"id": k, "shortDescription": {"text": t}} for k, t in sorted(RULES.items())],
+            }},
+            "results": results,
+        }],
+    }
+
+
+# --- Rust: references from rust-analyzer's SCIP index -----------------------
+
+
+def varint(data, at):
+    number = shift = 0
+    while True:
+        byte = data[at]
+        at += 1
+        number |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return number, at
+
+
+def fields(data):
+    """The (field number, value) pairs of one protobuf message."""
+    at = 0
+    while at < len(data):
+        key, at = varint(data, at)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, at = varint(data, at)
+        elif wire == 2:
+            size, at = varint(data, at)
+            value = data[at:at + size]
+            at += size
+        elif wire == 1:
+            value, at = data[at:at + 8], at + 8
+        elif wire == 5:
+            value, at = data[at:at + 4], at + 4
+        else:
+            raise ValueError(f"not a SCIP index: wire type {wire}")
+        yield number, value
+
+
+def scip_documents(data):
+    """Each document of a SCIP index: its path and its (line, symbol, roles)."""
+    for number, document in fields(data):
+        if number != 2:
+            continue
+        path, occurrences = None, []
+        for field, value in fields(document):
+            if field == 1:
+                path = value.decode()
+            elif field == 2:
+                line, symbol, roles = None, "", 0
+                for inner, x in fields(value):
+                    if inner == 1:
+                        line = varint(x, 0)[0] + 1 if x else None
+                    elif inner == 2:
+                        symbol = x.decode()
+                    elif inner == 3:
+                        roles = x
+                occurrences.append((line, symbol, roles))
+        if path:
+            yield path.replace(os.sep, "/"), occurrences
+
+
+DESCRIPTOR = re.compile(r"\[(`[^`]*`|[^\]]*)\]|(`[^`]*`|[^/#.:!()\[\]`]+)(\(\w*\)\.|[/#.:!])")
+
+
+def rust_name(symbol):
+    """`rust-analyzer cargo my-app 0.1.0 server/users/User#email.` as
+    (`my-app`, `my_app::server::users::User::email`); None for a local name."""
+    parts = symbol.split(" ", 4)
+    if len(parts) < 5 or parts[0] == "local":
+        return None
+    package, descriptors = parts[2], parts[4]
+    names = [package.replace("-", "_")]
+    impl = False
+    for match in DESCRIPTOR.finditer(descriptors):
+        bracket, name, suffix = match.group(1), match.group(2), match.group(3)
+        if bracket is not None:
+            # `impl#[Type][Trait]method().`: the method is the type's.
+            if impl:
+                names.append(bracket.strip("`").split("<")[0])
+                impl = False
+            continue
+        name = name.strip("`")
+        if name == "impl" and suffix == "#":
+            impl = True
+        elif not (name == "crate" and suffix == "/" and len(names) == 1):
+            names.append(name)
+    return package, "::".join(names)
+
+
+def module_symbol(symbol):
+    """The symbol of the module a symbol is in: its descriptors up to the last `/`."""
+    head, _, descriptors = symbol.rpartition(" ")
+    cut = descriptors.rfind("/")
+    return f"{head} {descriptors[:cut + 1]}" if cut >= 0 else None
+
+
+NOT_JUDGED = re.compile(r"(^|/)(tests|benches|examples)/|(^|/)build\.rs$")
+
+
+def rust_references(index):
+    documents = list(scip_documents(index))
+    # Where each name is defined; a test program shares its crate's name, so
+    # the crate's own files are asked first.
+    defined = {}
+    for judged in (True, False):
+        for path, occurrences in documents:
+            if bool(NOT_JUDGED.search(path)) == judged:
+                continue
+            for _line, symbol, roles in occurrences:
+                if roles & 1 and not symbol.startswith("local "):
+                    defined.setdefault(symbol, path)
+    ours = {rust_name(symbol)[0] for symbol in defined if rust_name(symbol)}
+
+    references, seen = [], set()
+    for path, occurrences in documents:
+        if NOT_JUDGED.search(path):
+            continue
+        # The file's own module is the outermost one it defines.
+        here = sorted((s for _l, s, roles in occurrences if roles & 1 and s.endswith("/")), key=len)
+        named = rust_name(here[0]) if here else None
+        from_name = named[1] if named else path
+        for line, symbol, roles in occurrences:
+            if roles & 1:
+                continue
+            named = rust_name(symbol)
+            if named is None:
+                continue
+            package, to_name = named
+            external = None if package in ours else package
+            # A module of ours named on the way to an item (`crate::server::run`)
+            # is no use of that module: the item is, and it is its own reference.
+            if external is None and symbol.endswith("/"):
+                continue
+            to_file = defined.get(symbol) or defined.get(module_symbol(symbol) or "")
+            if to_file == path or (path, to_name, line) in seen:
+                continue
+            seen.add((path, to_name, line))
+            references.append({
+                "from_file": path,
+                "from_name": from_name,
+                "to_name": to_name,
+                "to_file": to_file,
+                "line": line,
+                "external": external,
+            })
+    return references
+
+
+def rust_index(features):
+    """rust-analyzer's SCIP index of the project in the working directory."""
+    with tempfile.TemporaryDirectory() as folder:
+        config, out = os.path.join(folder, "ra.json"), os.path.join(folder, "index.scip")
+        chosen = "all" if features == "all" else [f for f in features.split(",") if f]
+        with open(config, "w") as file:
+            json.dump({"cargo": {"features": chosen}}, file)
+        command = ["rust-analyzer", "scip", ".", "--output", out, "--config-path", config]
+        try:
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        except FileNotFoundError:
+            sys.exit("structure: rust-analyzer is not installed: rustup component add rust-analyzer")
+        if done.returncode != 0 or not os.path.exists(out):
+            sys.exit(f"structure: rust-analyzer could not index the project:\n{done.stdout}")
+        with open(out, "rb") as file:
+            return file.read()
+
+
+# --- the command -------------------------------------------------------------
+
+
+def option(argv, name, default=None):
+    if name in argv:
+        at = argv.index(name)
+        if at + 1 >= len(argv):
+            sys.exit(f"structure: {name} needs a value")
+        return argv[at + 1]
+    return default
+
+
+def report(violations, form, passed="the code keeps to its structure file"):
+    if form == "sarif":
+        print(json.dumps(sarif(violations), indent=2))
+    elif form == "json":
+        print(json.dumps(violations, indent=2))
+    else:
+        for v in violations:
+            place = f"{v['file']}:{v['line'] or 1}: " if v["file"] else ""
+            print(f"{place}{v['rule']}: {v['message']}")
+        print(f"structure: {len(violations)} violation(s)" if violations else f"structure: {passed}")
+    sys.exit(1 if violations else 0)
+
+
+def main(argv):
+    if not argv or argv[0] not in ("check", "rust"):
+        sys.exit(__doc__)
+    path = option(argv, "--file", DEFAULT_FILE)
+    form = option(argv, "--format", "text")
+    try:
+        with open(path) as file:
+            structure = json.load(file)
+    except (OSError, ValueError) as error:
+        sys.exit(f"structure: {path} cannot be read: {error}")
+    if not isinstance(structure, dict):
+        sys.exit(f"structure: {path} is not a structure file: it has no `modules`")
+
+    if argv[0] == "check":
+        source = option(argv, "--references")
+        if source is None:
+            sys.exit("structure: check needs --references <file|->")
+        references = json.load(sys.stdin if source == "-" else open(source))
+    else:
+        saved = option(argv, "--scip")
+        if saved:
+            with open(saved, "rb") as file:
+                index = file.read()
+        else:
+            index = rust_index(option(argv, "--features", "all"))
+        references = rust_references(index)
+        if "--references-out" in argv:
+            with open(option(argv, "--references-out"), "w") as file:
+                json.dump(references, file, indent=1)
+    plan = option(argv, "--plan")
+    if plan is None:
+        report(check(structure, references), form)
+    # With a plan, only the plan is judged: the files in --changed, one a line.
+    listed = option(argv, "--changed")
+    try:
+        with open(plan) as file:
+            plan = json.load(file)
+        with open(listed) as file:
+            changed = [line.strip() for line in file if line.strip()]
+    except (OSError, ValueError, TypeError) as error:
+        sys.exit(f"structure: --plan needs a plan file (JSON) and --changed a file list: {error}")
+    found = plan_check(structure, plan, changed, references)
+    # With --story, the plan is also read against the story it is for: each
+    # criterion it places is a scenario of that story, by its id.
+    story = option(argv, "--story")
+    if story:
+        try:
+            with open(story) as file:
+                text = file.read()
+        except OSError as error:
+            sys.exit(f"structure: {story} cannot be read: {error}")
+        ids = set(re.findall(r"""^\s*(?:-\s*)?id:\s*["']?([^"'\s]+)""", text, re.M))
+        if not isinstance(plan.get("touches"), list) or not plan.get("touches"):
+            found.append(violation("invalid-plan", "the plan names no module in `touches`"))
+        # Every scenario the story marks to be built is placed: a plan that
+        # misses one was written for an earlier story.
+        placed = {e.get("id") for e in wrap(plan.get("per_criterion")) if isinstance(e, dict)}
+        enforced = re.findall(r"""enforce:\s*["']?true["']?\s*\n\s+id:\s*["']?([^"'\s]+)""", text)
+        for missing in [i for i in dict.fromkeys(enforced) if i not in placed]:
+            found.append(violation(
+                "invalid-plan",
+                f"the plan places no criterion {missing}, a scenario {story} marks to be built",
+                target=missing))
+        for entry in wrap(plan.get("per_criterion")):
+            if not isinstance(entry, dict) or entry.get("id") not in ids:
+                named = entry.get("id") if isinstance(entry, dict) else entry
+                found.append(violation(
+                    "invalid-plan",
+                    f"the plan places criterion {named}, which is no scenario of {story}",
+                    target=str(named)))
+    report(found, form, "the work keeps to its plan" if changed else "the plan stands")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
