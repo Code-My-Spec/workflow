@@ -1,0 +1,20 @@
+# The architect's work is checked for the plan it owes: the plan is there, the
+# modules it touches are modules of the structure file, and each criterion it
+# places is a scenario of the story it plans. The loop runs no project certify
+# for an architect's work: the stack's own `checks/plan` holds the code to the
+# structure file as the architect left it.
+set -eu
+subject="${WORKFLOW_WORK#plan-}"
+plan=".code_my_spec/plans/$subject.json"
+structure=".code_my_spec/architecture/structure.json"
+[ -f "$plan" ] || { echo "This work owes a plan and there is no $plan. Write it, and commit."; exit 1; }
+[ -f "$structure" ] || { echo "There is no $structure. Write the project's structure file first, and commit."; exit 1; }
+
+story=""
+for file in ".code_my_spec/stories/$subject.yml" ".code_my_spec/journeys/$subject.yml"; do
+    [ -f "$file" ] && story="$file"
+done
+empty=$(mktemp)
+trap 'rm -f "$empty"' EXIT
+echo '[]' | "$CODEMYSPEC_PLUGIN_CORE/bin/structure" check --references - \
+    --plan "$plan" --changed "$empty" ${story:+--story "$story"}
