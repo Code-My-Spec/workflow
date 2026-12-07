@@ -59,6 +59,10 @@ defmodule Workflow.RunTest do
         {"git", ["rev-parse", "HEAD^{tree}"]} ->
           {"t#{commits}\n", 0}
 
+        # Nothing staged in the main copy: a merge into it may start.
+        {"git", ["diff", "--cached", "--name-only"]} ->
+          {"", 0}
+
         {"git", ["worktree" | _]} ->
           {"worktree /main copy\nHEAD abc\n", 0}
 

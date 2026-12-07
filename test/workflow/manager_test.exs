@@ -1023,6 +1023,10 @@ defmodule Workflow.ManagerTest do
         {"git", ["branch" | _]} ->
           {"", 0}
 
+        # Nothing staged in the main copy: a merge into it may start.
+        {"git", ["diff", "--cached", "--name-only"]} ->
+          {"", 0}
+
         # No story file changed in these checkouts.
         {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
           {"", 0}

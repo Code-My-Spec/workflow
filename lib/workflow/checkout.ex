@@ -329,17 +329,46 @@ defmodule Workflow.Checkout do
   """
   @spec remove_files(String.t(), [String.t()], String.t()) :: :ok | :unchanged | {:error, term()}
   def remove_files(root, paths, message) do
-    present = Enum.filter(paths, &File.exists?(Path.join(root, &1)))
+    # One change to the main copy's index at a time, as a merge into it takes
+    # (`promote/5`), and never left half made. Seen live (2026-12-07): eight
+    # works stopped at once, three hit git's index lock, and one removal was
+    # left staged and uncommitted: every merge into main then refused to start,
+    # and two builds were sent back three times with nothing to change.
+    :global.trans({{__MODULE__, root}, self()}, fn -> remove_files(root, paths, message, 5) end)
+  end
+
+  defp remove_files(root, paths, message, tries) do
+    # One whose removal was left staged before is committed now too.
+    present = Enum.filter(paths, &(File.exists?(Path.join(root, &1)) or staged?(root, &1)))
 
     with false <- present == [],
-         {:ok, _removed} <- git(root, ["rm", "-q", "--" | present]),
+         {:ok, _removed} <- git(root, ["rm", "-q", "--ignore-unmatch", "--" | present]),
          {:ok, _committed} <- git(root, ["commit", "-m", message, "--" | present]) do
       :ok
     else
-      true -> :unchanged
-      {:error, why} -> {:error, why}
+      true ->
+        :unchanged
+
+      {:error, why} ->
+        # Fully undone: nothing staged, the files back as the commit has them.
+        git(root, ["reset", "-q", "HEAD", "--" | present])
+        git(root, ["checkout", "-q", "HEAD", "--" | present])
+
+        if tries > 1 and why =~ "index.lock" do
+          Process.sleep(200)
+          remove_files(root, paths, message, tries - 1)
+        else
+          {:error, why}
+        end
     end
   end
+
+  defp staged?(root, path),
+    do:
+      match?(
+        {:ok, "" <> _ = out} when out != "",
+        git(root, ["diff", "--cached", "--name-only", "--", path])
+      )
 
   @doc """
   Where work cut from `repo` lands: the repository's primary checkout (the first
@@ -1185,11 +1214,35 @@ defmodule Workflow.Checkout do
       branch = push["branch"] || "dev"
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
-      with :ok <- follow(main_copy, remote, branch) do
+      with :ok <- follow(main_copy, remote, branch),
+           :ok <- clean_index(main_copy) do
         kept = if product, do: [], else: story_files(main_copy, commit)
         land(main_copy, commit, remote, branch, before, id, trailers, kept)
       end
     end)
+  end
+
+  # A change left staged in the main copy stops git starting any merge there,
+  # and nothing the work's coder does in its branch changes that: the work is
+  # stopped with the reason, said once, not sent back. Seen live (2026-12-07):
+  # two builds were sent back three times each over a removal a stop left staged.
+  defp clean_index(main_copy) do
+    case git(main_copy, ~w(diff --cached --name-only)) do
+      {:ok, ""} ->
+        :ok
+
+      {:ok, staged} ->
+        %{
+          "status" => "conflicted",
+          "note" =>
+            "blocked on the main copy, not on this work: #{main_copy} has changes staged " <>
+              "and not committed (#{staged |> String.split("\n") |> Enum.join(", ")}), so no " <>
+              "merge into it can start. Commit or unstage them there, then resume this work."
+        }
+
+      _unread ->
+        :ok
+    end
   end
 
   # Story and journey files are the product manager's: a work is built from the
