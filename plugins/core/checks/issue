@@ -1,0 +1,10 @@
+# Only the architect changes the structure file and the plans: a work of any
+# other kind that changed one fails here, and puts it back.
+set -eu
+changed=$(git diff --name-only --relative "${WORKFLOW_MAIN:-main}...HEAD" -- \
+    .code_my_spec/architecture/structure.json .code_my_spec/plans)
+[ -z "$changed" ] && exit 0
+echo "This work changed what only the architect changes:"
+echo "$changed"
+echo "Put each back as the branch ${WORKFLOW_MAIN:-main} has it (git checkout ${WORKFLOW_MAIN:-main} -- <file>, or git rm a file it has not) and commit. If the code cannot keep to the structure file or the plan, the code goes somewhere else."
+exit 1

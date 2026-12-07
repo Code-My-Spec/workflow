@@ -1,0 +1,3 @@
+# The architect's work changes no code, so the loop runs no project certify for
+# it: this holds the code to the structure file as the architect left it.
+exec "$CODEMYSPEC_PLUGIN_CORE/bin/structure" rust
