@@ -86,6 +86,12 @@ defmodule Workflow.AWorkThatEndsSendsALastReportTest do
       {:report, report} ->
         send(test, {:pushed, report})
         forward(test)
+
+      # A call is answered, with nothing: left unanswered, each pull at a freed
+      # slot waited out its 15 s and the test ran past its minute.
+      {:"$gen_call", from, {:push, _event, _payload}} ->
+        GenServer.reply(from, {:ok, %{}})
+        forward(test)
     end
   end
 
