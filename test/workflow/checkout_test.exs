@@ -25,6 +25,9 @@ defmodule Workflow.CheckoutTest do
           {"#{tree}\n", 0}
 
         # No story file changed in these checkouts.
+        {"git", ["diff", "--raw", "--no-abbrev", "HEAD..." <> _]} ->
+          {"", 0}
+
         {"git", ["diff", "--name-only", "HEAD..." <> _]} ->
           {"", 0}
 

@@ -1296,11 +1296,65 @@ defmodule Workflow.Checkout do
       {:ok, before} = git(main_copy, ~w(rev-parse HEAD))
 
       with :ok <- follow(main_copy, remote, branch),
-           :ok <- clean_index(main_copy) do
+           :ok <- clean_index(main_copy),
+           nil <- unpushed_gitlink(root, "HEAD", commit, main_copy) do
         kept = if product, do: [], else: story_files(main_copy, commit)
         land(main_copy, commit, remote, branch, before, id, trailers, kept)
       end
     end)
+  end
+
+  @doc """
+  Why the work's `commit` is not landed over `base` for a submodule: it moves a
+  submodule's gitlink to a commit the submodule's remote does not have, or nil.
+  Seen live (2026-12-08, the Ash auction drill): a journey committed inside the
+  project's `spec` submodule in its copy, its landing moved main's gitlink to
+  that commit, which only that copy held, and every copy cut afterwards failed
+  `git submodule update` with "not our ref". The diff is read in `repo` (the
+  main copy), the submodule in the work's `root`.
+  """
+  @spec unpushed_gitlink(String.t(), String.t(), String.t(), String.t()) :: map() | nil
+  def unpushed_gitlink(root, base, commit, repo \\ nil) do
+    raw =
+      case git(repo || root, ["diff", "--raw", "--no-abbrev", "#{base}...#{commit}"]) do
+        {:ok, raw} -> raw
+        _unread -> ""
+      end
+
+    moved =
+      for line <- String.split(raw, "\n", trim: true),
+          [_, sha, path] <- [
+            Regex.run(~r/^:\d{6} 160000 \S+ ([0-9a-f]{40,64}) [AM]\t(.+)$/, line)
+          ],
+          sub = Path.join(root, path),
+          File.exists?(Path.join(sub, ".git")),
+          not on_remote?(sub, sha),
+          do: {path, sha}
+
+    case moved do
+      [] ->
+        nil
+
+      [{path, sha} | _] ->
+        %{
+          "status" => "refused",
+          "note" =>
+            "It moves the submodule `#{path}` to commit #{sha}, which that submodule's " <>
+              "remote does not have: it exists only in this copy, and every copy made after " <>
+              "the landing would fail to fetch it. Nothing was landed. If the change inside " <>
+              "`#{path}` is not yours to make, put the submodule back as the main copy has " <>
+              "it (`git -C #{path} checkout <its commit on main>`, then commit `#{path}`). " <>
+              "If it is, push that commit to the submodule's remote first (`git -C #{path} " <>
+              "push origin #{sha}:refs/heads/<branch>`), then pass again."
+        }
+    end
+  end
+
+  # Fetched first: a commit pushed from elsewhere is on the remote and not yet known here.
+  defp on_remote?(sub, sha) do
+    git(sub, ~w(fetch --quiet --all))
+
+    match?({:ok, "" <> refs} when refs != "", git(sub, ["branch", "-r", "--contains", sha]))
   end
 
   # A change left staged in the main copy stops git starting any merge there,
