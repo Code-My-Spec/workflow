@@ -14,6 +14,11 @@ defmodule Workflow.Mcp do
   fetched afresh for each session and never logged or kept). With no server
   configured, an entry naming any of them is left out with a warning.
 
+  An entry may also name the work its agent is on: `${WORKFLOW_WORK_ID}` and
+  `${WORKFLOW_WORK_KIND}`, each empty for an agent on no work (the manager). A
+  server can then say which work a thing was filed from, so what is filed
+  waits on that work landing.
+
   An entry with `"roles"` (e.g. `["manager"]`) is given only to agents of those
   roles; one without is given to every agent that gets the plugin's MCP tools.
   """
@@ -31,13 +36,20 @@ defmodule Workflow.Mcp do
   The tools of every MCP server in the plugin's `.mcp.json` for an agent of
   `role` (the manager's `:manager`, a work agent's actor); none without one.
   """
-  @spec tools(atom() | String.t()) :: [Alloy.Tool.Inline.t()]
-  def tools(role) do
+  @spec tools(atom() | String.t(), map() | nil) :: [Alloy.Tool.Inline.t()]
+  def tools(role, work \\ nil) do
+    of_work = fn key ->
+      # Put in as JSON string content, so no value can break the entry.
+      to_string((work || %{})[key] || "") |> Jason.encode!() |> String.slice(1..-2//1)
+    end
+
     # A later plugin's server of the same name replaces an earlier one's.
     Workflow.Plugin.mcp()
     |> Enum.reduce(%{}, fn {path, dir}, servers ->
       with {:ok, text} <- File.read(path),
            text = String.replace(text, "${CLAUDE_PLUGIN_ROOT}", dir),
+           text = String.replace(text, "${WORKFLOW_WORK_ID}", of_work.("id")),
+           text = String.replace(text, "${WORKFLOW_WORK_KIND}", of_work.("kind")),
            {:ok, %{"mcpServers" => %{} = named}} <- Jason.decode(text) do
         Map.merge(servers, named)
       else
@@ -47,7 +59,7 @@ defmodule Workflow.Mcp do
     |> Enum.filter(fn {_name, server} -> role?(server, role) end)
     |> Enum.flat_map(fn {name, server} ->
       if server?() or not String.contains?(Jason.encode!(server), @server_placeholders) do
-        tools(name, server)
+        listed(name, server)
       else
         Logger.warning(
           "[Workflow] the MCP server #{name} names the loop's server, but none is configured; left out"
@@ -93,7 +105,7 @@ defmodule Workflow.Mcp do
     end
   end
 
-  defp tools(name, server) do
+  defp listed(name, server) do
     case session(server, %{method: "tools/list", params: %{}}) do
       {:ok, %{"result" => %{"tools" => tools}}} ->
         Enum.map(tools, &tool(name, server, &1))

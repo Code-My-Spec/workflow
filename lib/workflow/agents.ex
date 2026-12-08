@@ -123,7 +123,7 @@ defmodule Workflow.Agents do
     # A Claude Code agent also has the plugin's MCP servers, as Alloy runs its tools.
     tools =
       if match?({AlloyClaudeCode, _}, provider),
-        do: tools ++ Workflow.Mcp.tools(step.actor),
+        do: tools ++ Workflow.Mcp.tools(step.actor, work),
         else: tools
 
     system = system(agent, skills)

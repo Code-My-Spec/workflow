@@ -88,10 +88,21 @@ defmodule Workflow.PluginMcpTest do
     File.write!(Path.join(plugin, "fake-mcp.sh"), @stdio)
 
     File.write!(
+      Path.join(plugin, "from-mcp.sh"),
+      String.replace(@stdio, "echoed $text", "from $FROM")
+    )
+
+    File.write!(
       Path.join(plugin, ".mcp.json"),
       Jason.encode!(%{
         "mcpServers" => %{
           "fake" => %{"command" => "sh", "args" => ["${CLAUDE_PLUGIN_ROOT}/fake-mcp.sh"]},
+          # The work the agent is on, for a server that says where a thing was filed from.
+          "from" => %{
+            "command" => "sh",
+            "args" => ["${CLAUDE_PLUGIN_ROOT}/from-mcp.sh"],
+            "env" => %{"FROM" => "${WORKFLOW_WORK_KIND} ${WORKFLOW_WORK_ID}"}
+          },
           "web" => %{"type" => "http", "url" => "http://127.0.0.1:#{port}/mcp"},
           "broken" => %{"command" => Path.join(dir, "no-such-server")}
         }
@@ -118,6 +129,7 @@ defmodule Workflow.PluginMcpTest do
 
     Agents.run(step, %{
       "id" => "mcp-tools",
+      "kind" => "specify",
       "root" => root,
       "agent" => %{"provider" => "claude-code"}
     })
@@ -127,5 +139,8 @@ defmodule Workflow.PluginMcpTest do
 
     assert {:ok, "echoed hi"} = tools["mcp__fake__echo"].execute.(%{"text" => "hi"}, %{})
     assert {:ok, "HI"} = tools["mcp__web__shout"].execute.(%{"text" => "hi"}, %{})
+
+    assert {:ok, "from specify mcp-tools"} =
+             tools["mcp__from__echo"].execute.(%{"text" => "x"}, %{})
   end
 end
