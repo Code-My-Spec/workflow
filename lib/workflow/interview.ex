@@ -84,7 +84,7 @@ defmodule Workflow.Interview do
   def perform("promote", %{"root" => root, "id" => id}, snapshot) do
     written = written(root, snapshot[:main])
 
-    case Enum.find_value(written, &refused(root, &1)) do
+    case Enum.find_value(written, &refused(root, &1)) || left_behind(root, snapshot[:main]) do
       nil when snapshot.commits > 0 ->
         # The product manager's own work: it is the one that writes story files.
         root |> Checkout.promote(snapshot, id, [], true) |> Map.put("written", written)
@@ -284,6 +284,80 @@ defmodule Workflow.Interview do
   end
 
   defp refused(note), do: %{"status" => "refused", "note" => note}
+
+  # Seen live (2026-12-07): a journey file was deleted while eight stories still
+  # named it, main's own tests went red for three runs, and its plan was left an
+  # orphan. Only what this branch removes is looked at (a rename is a removal),
+  # so what a project already had dangling refuses nothing.
+  defp left_behind(root, main) when is_binary(main) do
+    git =
+      &Checkout.cmd("git", &1, [cd: root, stderr_to_stdout: true], fn c, a, o ->
+        System.cmd(c, a, o)
+      end)
+
+    with {names, 0} <-
+           git.(["diff", "--no-renames", "--diff-filter=D", "--name-only", "#{main}...HEAD"]),
+         {base, 0} <- git.(["merge-base", main, "HEAD"]) do
+      names
+      |> String.split("\n", trim: true)
+      |> Enum.filter(&(&1 =~ @files))
+      |> Enum.find_value(&left_by(root, &1, git, String.trim(base)))
+    else
+      _unread -> nil
+    end
+  end
+
+  defp left_behind(_root, _main), do: nil
+
+  defp left_by(root, path, git, base) do
+    name = Path.basename(path, ".yml")
+    home = path |> Path.dirname() |> Path.dirname()
+    journey? = path =~ ~r{/journeys/}
+
+    {folder, naming, says} =
+      if journey?,
+        do:
+          {"stories", ~r/^journey:\s*["']?#{Regex.escape(name)}["']?\s*$/m,
+           "still names it as its journey"},
+        else:
+          {"journeys", listed(removed_id(git, base, path) || name, name),
+           "still lists it in a stage"}
+
+    plan = Path.join([home, "plans", name <> ".json"])
+
+    users =
+      for file <- Path.wildcard(Path.join([root, home, folder, "*.yml"])),
+          File.read!(file) =~ naming,
+          do: Path.relative_to(file, root)
+
+    cond do
+      users != [] ->
+        "#{path} is removed, but #{Enum.join(users, ", ")} #{says}. Change those files in " <>
+          "the same work, then pass again."
+
+      File.exists?(Path.join(root, plan)) ->
+        "#{path} is removed, but its plan #{plan} is left. Remove the plan in the same work, " <>
+          "then pass again."
+
+      true ->
+        nil
+    end
+  end
+
+  # A story is listed in a journey's stage by its `id`, else by its file's name.
+  defp listed(id, name) do
+    names = [id, name] |> Enum.uniq() |> Enum.map_join("|", &Regex.escape/1)
+    Regex.compile!("^\\s*-\\s+[\"']?(#{names})[\"']?\\s*$", "m")
+  end
+
+  defp removed_id(git, base, path) do
+    with {content, 0} <- git.(["show", "#{base}:#{path}"]),
+         [_all, id] <- Regex.run(~r/^id:\s*["']?([^"'\s]+)/m, content) do
+      id
+    else
+      _none -> nil
+    end
+  end
 
   defp passed?(snapshot, step), do: Parts.found(snapshot, step)["status"] == "pass"
 end

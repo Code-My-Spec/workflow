@@ -235,4 +235,71 @@ defmodule Workflow.InterviewTest do
     assert model.(:designer) =~ "claude-opus-4-7"
     refute model.(:coder) =~ "claude-opus-4-7"
   end
+
+  # Seen live (2026-12-07): a journey deleted while eight stories still named it
+  # turned main red for three runs, and its plan was left behind.
+  test "a landing that removes a journey or story something still names, or leaves its plan, is refused",
+       %{tmp_dir: dir} do
+    git = repo(dir)
+    work = %{"root" => dir, "id" => "w"}
+    snapshot = %{main: "main", commits: 1, results: %{}}
+    base = Path.join(dir, ".code_my_spec")
+    for folder <- ~w(stories journeys plans), do: File.mkdir_p!(Path.join(base, folder))
+
+    story = "id: s1\ntitle: One\njourney: j1\nrules: []\n"
+    File.write!(Path.join(base, "stories/one.yml"), story)
+
+    File.write!(
+      Path.join(base, "journeys/j1.yml"),
+      "slug: j1\nstages:\n  - id: a\n    stories:\n      - s1\n"
+    )
+
+    File.write!(Path.join(base, "plans/j1.json"), "{}")
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "files"])
+    git.(["checkout", "-q", "-b", "interview/w"])
+
+    git.(["rm", "-q", ".code_my_spec/journeys/j1.yml"])
+    git.(["commit", "-q", "-m", "journey gone"])
+    assert %{"status" => "refused", "note" => note} = Interview.perform("promote", work, snapshot)
+    assert note =~ ".code_my_spec/stories/one.yml still names it as its journey"
+
+    File.write!(Path.join(base, "stories/one.yml"), String.replace(story, "journey: j1\n", ""))
+    git.(["commit", "-q", "-am", "story no longer names it"])
+    assert %{"status" => "refused", "note" => note} = Interview.perform("promote", work, snapshot)
+    assert note =~ "its plan .code_my_spec/plans/j1.json is left"
+
+    git.(["rm", "-q", ".code_my_spec/plans/j1.json"])
+    git.(["commit", "-q", "-m", "plan gone"])
+    # Nothing left behind: it goes on to the merge (here, to the rule before it).
+    assert %{"status" => "refused", "note" => "Nothing is committed" <> _rest} =
+             Interview.perform("promote", work, %{snapshot | commits: 0})
+  end
+
+  test "a landing that removes a story a journey's stage still lists is refused", %{tmp_dir: dir} do
+    git = repo(dir)
+    base = Path.join(dir, ".code_my_spec")
+    for folder <- ~w(stories journeys), do: File.mkdir_p!(Path.join(base, folder))
+    File.write!(Path.join(base, "stories/one.yml"), "id: s1\ntitle: One\nrules: []\n")
+
+    File.write!(
+      Path.join(base, "journeys/j1.yml"),
+      "slug: j1\nstages:\n  - id: a\n    stories:\n      - s1\n"
+    )
+
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "files"])
+    git.(["checkout", "-q", "-b", "interview/w"])
+    git.(["rm", "-q", ".code_my_spec/stories/one.yml"])
+    git.(["commit", "-q", "-m", "story gone"])
+
+    assert %{"status" => "refused", "note" => note} =
+             Interview.perform("promote", %{"root" => dir, "id" => "w"}, %{
+               main: "main",
+               commits: 1,
+               results: %{}
+             })
+
+    assert note =~ ".code_my_spec/journeys/j1.yml still lists it in a stage"
+  end
 end
