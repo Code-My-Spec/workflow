@@ -111,10 +111,8 @@ defmodule Workflow.AStoryIsLatchedWhenItsBuildStartsTest do
     assert git(main, ~w(status --porcelain)) == ""
   end
 
-  test "a story changed on main since so the latch does not apply lands unlatched", %{
-    main: main,
-    copy: copy
-  } do
+  test "a story changed on main since so the latch does not apply stops the work, nothing landed",
+       %{main: main, copy: copy} do
     just("latched 1", 0)
     Checkout.latch(copy, %{"kind" => "story", "id" => "s1"})
     File.write!(Path.join(copy, "code.ex"), "built\n")
@@ -124,9 +122,59 @@ defmodule Workflow.AStoryIsLatchedWhenItsBuildStartsTest do
     rewritten = "id: s1\ntitle: One\nrules: []\n"
     File.write!(Path.join(main, @story), rewritten)
     git(main, ~w(commit -q -am respecified))
+    head = git(main, ~w(rev-parse HEAD))
+
+    assert %{"status" => "conflicted", "note" => note} =
+             Checkout.promote(copy, %{main_copy: main}, "s1")
+
+    assert note =~ "no longer applies"
+    assert git(main, ~w(rev-parse HEAD)) == head
+    assert git(main, ~w(status --porcelain)) == ""
+    refute File.exists?(Path.join(main, "code.ex"))
+  end
+
+  test "a commit that only carries the latch's name lands nothing on the story", %{
+    main: main,
+    copy: copy
+  } do
+    path = Path.join(copy, @story)
+    File.write!(path, String.replace(File.read!(path), "enforce: true", "enforce: false"))
+    git(copy, ~w(add -A))
+    git(copy, ["commit", "-q", "-m", "latch s1"])
 
     assert %{"status" => "promoted"} = Checkout.promote(copy, %{main_copy: main}, "s1")
-    assert File.read!(Path.join(main, @story)) == rewritten
-    assert git(main, ~w(status --porcelain)) == ""
+    assert File.read!(Path.join(main, @story)) == @yaml
+  end
+
+  test "a journey's stages are latched the same way, and the latch lands", %{
+    main: main,
+    copy: copy
+  } do
+    journey = ".code_my_spec/journeys/j1.yml"
+    stages = "slug: j1\nstages:\n  - id: one\n"
+    File.mkdir_p!(Path.join(main, ".code_my_spec/journeys"))
+    File.write!(Path.join(main, journey), stages)
+    git(main, ~w(add -A))
+    git(main, ~w(commit -q -m journey))
+    git(copy, ~w(merge -q main))
+
+    test = self()
+
+    Application.put_env(:workflow, :cmd, fn
+      "just", ["latch", "journey", "j1"] = args, opts ->
+        send(test, {:just, args})
+        File.write!(Path.join(opts[:cd], journey), stages <> "    latch: true\n")
+        {"latched 1 of journey j1", 0}
+
+      command, args, opts ->
+        System.cmd(command, args, opts)
+    end)
+
+    assert Checkout.latch(copy, %{"kind" => "journey", "id" => "j1"}) == :ok
+    assert_received {:just, ["latch", "journey", "j1"]}
+    assert git(copy, ~w(log -1 --format=%s)) == "latch j1"
+
+    assert %{"status" => "promoted"} = Checkout.promote(copy, %{main_copy: main}, "j1")
+    assert File.read!(Path.join(main, journey)) == stages <> "    latch: true\n"
   end
 end

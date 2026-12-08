@@ -1093,22 +1093,25 @@ defmodule Workflow.Checkout do
   def test(root, dir, id), do: analyse(root, dir, "run", [], nil, "run/#{id}")
 
   @doc """
-  Latches a story's enforced scenarios in the work's copy as its build starts:
-  the project's own `just latch story <story file name>`, and the story file it
+  Latches a story's enforced scenarios, or a journey's stages, in the work's
+  copy as its build starts: the project's own `just latch <kind> <file name>`
+  (`story` or `journey`), and the file it
   changed committed as `latch <name>`, so certify fails until each enforced
   scenario has its test (John, 2026-12-07). The merge lands that one change
-  (`relatch/3`). Nothing for a work that is no story, a story with no file
-  here, a project with no such recipe, or a story with nothing to latch.
+  (`relatch/3`). Nothing for a work of another kind, one with no file here, a
+  project with no such recipe, or a file with nothing to latch.
   """
   @spec latch(String.t(), map()) :: :ok
-  def latch(root, %{"kind" => "story"} = work) do
+  def latch(root, %{"kind" => kind} = work) when kind in ["story", "journey"] do
     path = Workflow.StoryFile.located(work, root)
     name = Path.basename(path, ".yml")
     here = Path.join(root, work["project"] || ".")
 
+    # A journey kept as a story file (an older project's) has no stages file to latch.
     with true <- File.exists?(Path.join(root, path)),
+         true <- kind == "story" or path =~ ~r{(^|/)journeys/[^/]+$},
          {_out, 0} <-
-           cmd("just", ["latch", "story", name],
+           cmd("just", ["latch", kind, name],
              cd: here,
              stderr_to_stdout: true,
              env: recipe_env([])
@@ -1310,18 +1313,24 @@ defmodule Workflow.Checkout do
   defp merge(main_copy, commit, message, kept) do
     merged = git(main_copy, ["merge", "--no-ff", "--no-commit", commit])
 
-    for path <- kept do
-      case git(main_copy, ["cat-file", "-e", "HEAD:" <> path]) do
-        {:ok, _there} ->
-          git(main_copy, ["checkout", "HEAD", "--", path])
-          relatch(main_copy, commit, path)
+    stops =
+      for path <- kept do
+        case git(main_copy, ["cat-file", "-e", "HEAD:" <> path]) do
+          {:ok, _there} ->
+            git(main_copy, ["checkout", "HEAD", "--", path])
+            relatch(main_copy, commit, path)
 
-        _none ->
-          git(main_copy, ["rm", "-q", "-f", "--ignore-unmatch", "--", path])
+          _none ->
+            git(main_copy, ["rm", "-q", "-f", "--ignore-unmatch", "--", path])
+        end
       end
-    end
+
+    stop = Enum.find(stops, &match?({:stop, _note}, &1))
 
     case git(main_copy, ~w(diff --name-only --diff-filter=U)) do
+      _any when stop != nil ->
+        stop
+
       {:ok, ""} ->
         Logger.info(
           "[Workflow] the merge of #{commit} keeps the main copy's #{Enum.join(kept, ", ")}"
@@ -1334,24 +1343,60 @@ defmodule Workflow.Checkout do
     end
   end
 
-  # The one change to a story file a work lands: the latch the loop put on it
-  # when its build started (`latch/2`), as its own commit. That commit's change
-  # is made again on the main copy's file; where the file has since changed so
-  # that it does not apply, the main copy's stands unlatched.
+  # The one change to a story or journey file a work lands: the latch the loop
+  # put on it when its build started (`latch/2`), each a commit of its own that
+  # adds `latch: true` lines and nothing else. Those changes are made again on
+  # the main copy's file, oldest first. `{:stop, note}` where one no longer
+  # applies: the file changed on main since, and landing it unlatched would
+  # land a build nothing holds to it (2026-12-07).
   defp relatch(main_copy, commit, path) do
     name = Path.basename(path, ".yml")
-    patch = Path.join(System.tmp_dir!(), "latch-#{System.unique_integer([:positive])}.patch")
-    find = ["log", "-1", "--format=%H", "--fixed-strings", "--grep=latch #{name}"]
+    find = ["log", "--reverse", "--format=%H", "--fixed-strings", "--grep=latch #{name}"]
 
-    with {:ok, "" <> sha} when sha != "" <-
-           git(main_copy, find ++ ["HEAD..#{commit}", "--", path]),
-         {:ok, _out} <- git(main_copy, ["diff", "--output=#{patch}", "#{sha}^", sha, "--", path]),
-         {:error, why} <- git(main_copy, ["apply", "--index", patch]) do
-      Logger.warning("[Workflow] the latch on #{path} does not apply to the main copy's: #{why}")
+    case git(main_copy, find ++ ["HEAD..#{commit}", "--", path]) do
+      {:ok, shas} ->
+        shas
+        |> String.split("\n", trim: true)
+        |> Enum.reduce_while(:ok, fn sha, :ok ->
+          case relatched(main_copy, sha, path) do
+            :ok -> {:cont, :ok}
+            stop -> {:halt, stop}
+          end
+        end)
+
+      _unread ->
+        :ok
     end
+  end
+
+  defp relatched(main_copy, sha, path) do
+    patch = Path.join(System.tmp_dir!(), "latch-#{System.unique_integer([:positive])}.patch")
+    git(main_copy, ["diff", "--full-index", "--output=#{patch}", "#{sha}^", sha, "--", path])
+
+    result =
+      with {:ok, text} <- File.read(patch),
+           true <- latch_only?(text),
+           {:error, why} <- git(main_copy, ["apply", "--3way", "--index", patch]) do
+        {:stop,
+         "#{path} changed on the main copy since this build started, so the latch put on it " <>
+           "then no longer applies (#{String.slice(why, 0, 200)}). Nothing was landed. Hand " <>
+           "the work in again: it takes the file as it is now and is latched afresh."}
+      else
+        _applied_or_not_a_latch -> :ok
+      end
 
     File.rm(patch)
-    :ok
+    result
+  end
+
+  # Only added `latch: true` lines: a commit that merely carries the latch's name is no latch.
+  defp latch_only?(patch) do
+    changed =
+      for line <- String.split(patch, "\n"),
+          line =~ ~r/^[+-]/ and not (line =~ ~r/^(\+\+\+|---) /),
+          do: line
+
+    changed != [] and Enum.all?(changed, &(&1 =~ ~r/^\+\s*latch: true\s*$/))
   end
 
   # Takes the remote branch's new commits into the main copy before a work
@@ -1422,6 +1467,10 @@ defmodule Workflow.Checkout do
         else
           _pushed_or_no_remote -> %{"status" => "promoted", "commit" => landed}
         end
+
+      {:stop, note} ->
+        git(main_copy, ~w(merge --abort))
+        %{"status" => "conflicted", "note" => note}
 
       {:error, why} ->
         git(main_copy, ~w(merge --abort))
