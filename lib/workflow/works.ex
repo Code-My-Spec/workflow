@@ -66,14 +66,24 @@ defmodule Workflow.Works do
   # step. Seen live (2026-12-07): a plan handed in again with the manager's
   # reason, while its last run waited on ci, was run as that record said it,
   # with the old words, back at ci.
-  defp again(work, %{"step" => "ci"}, handed) do
+  defp again(work, %{"step" => "ci"}, handed), do: anew(work, handed)
+
+  # Seen live (2026-12-07): a replan the server handed out under the name of a
+  # plan this loop had landed the day before ran as that finished work: every
+  # step done with no commit, and the architect never asked. A record the
+  # server holds open for a work that has landed here is a run of its own.
+  defp again(work, _record, handed),
+    do: if(landed_here?(work), do: anew(work, handed), else: work)
+
+  defp anew(work, handed) do
     work
     |> Map.merge(Map.take(handed, ~w(text story title)))
     |> Map.delete("turn")
     |> Map.put("pulled", true)
   end
 
-  defp again(work, _record, _handed), do: work
+  defp landed_here?(%{"kind" => kind, "id" => id} = work),
+    do: Workflow.Checkout.landed?(work["repo"] || here()["repo"], kind, id)
 
   @doc """
   Claims the server's `record` for this loop: `{:ok, work}`, the work to run as
@@ -89,8 +99,14 @@ defmodule Workflow.Works do
 
   @doc "A record the server made and pushed (`\"work\"`): claimed, then run."
   @spec taken(map()) :: :ok
-  def taken(record) do
-    with {:ok, work} <- claim(record), do: run(work)
+  def taken(%{"id" => id} = record) do
+    in_flight = Enum.any?(Run.story_works(), &(&1["id"] == id))
+
+    with {:ok, work} <- claim(record) do
+      # Made by the server for a work that landed here before: a run of its own.
+      run(if(not in_flight and landed_here?(work), do: anew(work, %{}), else: work))
+    end
+
     :ok
   end
 

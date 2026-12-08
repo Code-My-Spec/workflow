@@ -734,6 +734,47 @@ defmodule Workflow.WorksAreServerRecordsTest do
     refute Map.has_key?(work, "turn")
   end
 
+  # Seen live, 2026-12-07: a replan handed out under the name of a plan landed
+  # the day before ran as that finished work, and the architect was never asked.
+  test "a record the server holds open for a work that landed here is a run of its own; one that never landed is run as its record says",
+       %{main: main} do
+    git(main, ~w(checkout -q -b plan/plan-s1))
+    commit(main, "plan.json", "{}\n", "the plan")
+    git(main, ~w(checkout -q main))
+    git(main, ~w(merge -q --no-ff -m merged plan/plan-s1))
+
+    for {id, fresh} <- [{"plan-s1", true}, {"plan-s2", nil}] do
+      open = record(%{"id" => id, "kind" => "plan", "workflow" => "plan", "step" => "plan"})
+      open = %{open | "subject" => %{"text" => "The old words."}, "status" => "queued"}
+
+      pid =
+        spawn(fn ->
+          answer = fn
+            "hand_in" -> {:error, %{"reason" => "#{id} is not finished"}}
+            "claim" -> {:ok, %{"work" => open}}
+          end
+
+          for _ <- 1..2 do
+            receive do
+              {:"$gen_call", from, {:push, event, _payload}} ->
+                GenServer.reply(from, answer.(event))
+            end
+          end
+        end)
+
+      ref = Process.monitor(pid)
+      Process.register(pid, Workflow.Server)
+
+      assert {:ok, work} =
+               Workflow.Works.hand_in(%{"kind" => "plan", "id" => id, "text" => "Plan it again."})
+
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+
+      assert work["pulled"] == fresh
+      assert Map.has_key?(work, "turn") == is_nil(fresh)
+    end
+  end
+
   # Used 2026-12-07, when the server handed out work that was already done.
   test "pulls can be switched off for every project, or opened for one within caps", %{main: main} do
     test = self()
