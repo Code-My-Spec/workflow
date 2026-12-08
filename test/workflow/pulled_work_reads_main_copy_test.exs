@@ -51,4 +51,22 @@ defmodule Workflow.PulledWorkReadsMainCopyTest do
     record = %{"kind" => "journey", "id" => "absent", "content" => content}
     assert %{"stages" => ["One: it is done"]} = Workflow.Works.work(record)
   end
+
+  # Seen live (2026-12-07): the line fed a journey with only its title, and its
+  # specify step stopped it for having no stages.
+  test "a journey pulled with only a title for its subject is read from the main copy" do
+    record = %{
+      "kind" => "journey",
+      "id" => "page-gets-designed",
+      "subject" => %{"text" => "A title"}
+    }
+
+    assert %{"stages" => ["One: it is done"]} = Workflow.Works.work(record)
+  end
+
+  test "a journey handed in with its own stages is run as handed in" do
+    subject = %{"text" => "A title", "stages" => ["Mine: as handed in"]}
+    record = %{"kind" => "journey", "id" => "page-gets-designed", "subject" => subject}
+    assert %{"stages" => ["Mine: as handed in"]} = Workflow.Works.work(record)
+  end
 end

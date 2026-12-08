@@ -173,10 +173,11 @@ defmodule Workflow.Works do
   # is a webhook behind, so a story pulled after its specification landed came
   # with the draft, which was written over the specified file (2026-12-05); and
   # a journey pulled a second after its interview pushed it came with no content.
+  # A hand-in's own subject (its stages, rules or criteria) is kept as handed in.
   def work(%{"kind" => kind} = record) when kind in ["story", "journey"] do
     here = here()
 
-    with true <- record["subject"] in [nil, %{}],
+    with true <- bare?(record),
          "" <> repo <- here["repo"],
          path = Workflow.StoryFile.located(Map.merge(record, here), repo),
          {:ok, content} <- File.read(Path.join(repo, path)) do
@@ -190,8 +191,14 @@ defmodule Workflow.Works do
 
   # What the server sent: its copy of the file, where the main copy has none.
   defp served(%{"content" => "" <> content} = record) do
-    if record["subject"] in [nil, %{}], do: read(record, content), else: plain(record)
+    if bare?(record), do: read(record, content), else: plain(record)
   end
+
+  # A subject that says nothing to build from: none, or only a title. Seen live
+  # (2026-12-07): a journey the line fed came with `%{"text" => title}`, its file
+  # was never read, and its specify step stopped it for having no stages.
+  defp bare?(record),
+    do: (record["subject"] || %{}) |> Map.take(~w(stages rules criteria story)) == %{}
 
   defp served(record), do: plain(record)
 
