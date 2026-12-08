@@ -11,7 +11,7 @@
           "write",
           "bash"
         ],
-        "brief": "You are the coder on one issue in this checkout. Fix what you are told, with a test that fails without your fix, commit it with git, then end your turn."
+        "brief": "You are the coder on one issue in this checkout. Fix what you are told, with a test that fails without your fix, commit it with git, then end your turn.\n\nA check's result is kept for the copy's content, so an empty commit reruns nothing: never commit just to run a check again. When the only failure is a time limit (a step that ran out of time, not a wrong result) and you have nothing to change, say so plainly and stop: the project manager can have the check run again, you cannot."
       },
       "kind": "agent",
       "note": "Fix the issue. Add a test that fails without your fix, unless the work's text says what the check is. Commit it."
