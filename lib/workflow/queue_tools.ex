@@ -2,7 +2,7 @@ defmodule Workflow.QueueTools do
   @moduledoc """
   The product manager's tools on the project's queue, which lives on the
   server: each asks the server over the loop's line (`list_queue`,
-  `update_queue_entry`, `delete_queue_entry`) and answers with what it said.
+  `update_queue_entry`, `delete_queue_entry`, `pull_in`) and answers with what it said.
   The server decides what is allowed: an entry a loop has pulled is not
   removed or changed, only stopped.
   """
@@ -108,5 +108,38 @@ defmodule Workflow.QueueTools do
       do: Workflow.QueueTools.ask("delete_queue_entry", %{"id" => id})
 
     def execute(_input, _context), do: {:error, "`id` names the entry to remove."}
+  end
+
+  defmodule PullIn do
+    @moduledoc "Pulls one thing on the project's line in, or sets it aside again."
+    @behaviour Alloy.Tool
+
+    @impl true
+    def name, do: "pull_in"
+
+    @impl true
+    def concurrent?, do: false
+
+    @impl true
+    def description,
+      do:
+        "Pulls one thing on the project's line in, so it is handed out to be built though " <>
+          "the line does not feed itself: `id` is a story's name, a journey's slug, an " <>
+          "issue's id or a task's name. With `back` true it is set aside again, which the " <>
+          "server refuses for one being worked."
+
+    @impl true
+    def input_schema,
+      do: %{
+        type: "object",
+        properties: %{id: %{type: "string"}, back: %{type: "boolean"}},
+        required: ["id"]
+      }
+
+    @impl true
+    def execute(%{"id" => "" <> _id} = input, _context),
+      do: Workflow.QueueTools.ask("pull_in", Map.take(input, ~w(id back)))
+
+    def execute(_input, _context), do: {:error, "`id` names the thing to pull in."}
   end
 end

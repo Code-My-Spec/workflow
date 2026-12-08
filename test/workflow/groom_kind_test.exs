@@ -20,7 +20,8 @@ defmodule Workflow.GroomKindTest do
                :reorder_backlog,
                :list_queue,
                :update_queue_entry,
-               :delete_queue_entry
+               :delete_queue_entry,
+               :pull_in
              ]
 
     assert agent.decides == true
@@ -57,7 +58,12 @@ defmodule Workflow.GroomKindTest do
   end
 
   test "the product manager reads, changes and removes queue entries on the server, in intake and in grooming" do
-    queue = [Workflow.QueueTools.List, Workflow.QueueTools.Update, Workflow.QueueTools.Delete]
+    queue = [
+      Workflow.QueueTools.List,
+      Workflow.QueueTools.Update,
+      Workflow.QueueTools.Delete,
+      Workflow.QueueTools.PullIn
+    ]
 
     for kind <- ~w(interview groom) do
       [%{actor: :product, agent: agent} | _rest] =
@@ -74,7 +80,8 @@ defmodule Workflow.GroomKindTest do
               {:ok, %{"entries" => [%{"id" => "dead"}]}},
               {:ok, %{"entries" => []}},
               {:error, %{"reason" => "a loop has pulled it"}},
-              {:ok, %{"entry" => %{"id" => "who", "status" => "stopped"}}}
+              {:ok, %{"entry" => %{"id" => "who", "status" => "stopped"}}},
+              {:ok, %{"entry" => %{"id" => "s1", "pulled_in" => true}}}
             ] do
           receive do
             {:"$gen_call", from, {:push, event, payload}} ->
@@ -104,5 +111,11 @@ defmodule Workflow.GroomKindTest do
                      %{"id" => "who", "status" => "stopped"} = sent}
 
     refute Map.has_key?(sent, "other")
+
+    assert {:ok, pulled} =
+             Workflow.QueueTools.PullIn.execute(%{"id" => "s1", "back" => false}, %{})
+
+    assert %{"pulled_in" => true} = Jason.decode!(pulled)
+    assert_received {:pushed, "pull_in", %{"id" => "s1", "back" => false}}
   end
 end
