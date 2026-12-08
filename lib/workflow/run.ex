@@ -266,8 +266,16 @@ defmodule Workflow.Run do
   defp owned(%{"kind" => kind, "id" => id, "repo" => repo} = work) do
     case Checkout.own(repo, kind, id, work["project"], work["at"]) do
       {:error, reason} ->
-        Logger.warning("[Workflow #{id}] copy-setup stopped: #{reason}")
-        Checkout.stop(repo, id, "copy-setup", "stopped: #{reason}")
+        # Stopped for good while its copy was being made: the copy was taken from
+        # under its setup, which is no fault of the setup. Seen live (2026-12-08):
+        # the manager read it as one and filed an issue for it.
+        if cancelled?(work) do
+          Logger.info("[Workflow #{id}] copy-setup ended: the work was stopped for good")
+        else
+          Logger.warning("[Workflow #{id}] copy-setup stopped: #{reason}")
+          Checkout.stop(repo, id, "copy-setup", "stopped: #{reason}")
+        end
+
         %{name: "copy-setup", actor: :system, note: reason, stop: true}
 
       # A kept branch handed in again that does not merge main goes on in its
@@ -621,8 +629,13 @@ defmodule Workflow.Run do
   defp copied(work, run) do
     case owned(work) do
       %{stop: true, name: name, note: note} = step ->
-        land(work, "stopped at #{name}: stopped: #{note}", {"stopped", name})
-        {step, "stopped: #{note}"}
+        if cancelled?(work) do
+          land(work)
+          {:cancelled, nil}
+        else
+          land(work, "stopped at #{name}: stopped: #{note}", {"stopped", name})
+          {step, "stopped: #{note}"}
+        end
 
       owned ->
         Checkout.latch(owned["root"], owned)

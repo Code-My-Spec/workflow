@@ -2001,6 +2001,36 @@ defmodule Workflow.RunTest do
     assert notice =~ "could not fetch deps"
   end
 
+  test "a work stopped for good while its copy-setup runs is not said to the manager as a setup fault",
+       %{tmp_dir: dir} do
+    works = works_dir(dir)
+    manager()
+    repo = Path.join(dir, "myrepo")
+    File.mkdir_p!(repo)
+    work = checkout(dir, 0, 0, repo: repo)
+    recipes({"could not fetch deps\n", 2}, {"", 0})
+    failing = Application.get_env(:workflow, :cmd)
+
+    Application.put_env(:workflow, :cmd, fn
+      "just", ["copy-setup"] = args, opts ->
+        Workflow.Checkout.cancel(repo, "i1", "issue")
+        failing.("just", args, opts)
+
+      command, args, opts ->
+        failing.(command, args, opts)
+    end)
+
+    capture_log(fn ->
+      assert {%{name: "copy-setup"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    assert Workflow.Run.stopped(work) == nil
+    assert Path.wildcard(Path.join(works, "*.json")) == []
+    idle()
+    refute_received {:manager_told, _notice}
+  end
+
   test "own-checkout: stage 4 - a finished work has its checkout removed and its branch deleted; an unfinished one keeps its checkout",
        %{tmp_dir: dir} do
     repo = Path.join(dir, "myrepo")
