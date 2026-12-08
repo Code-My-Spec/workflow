@@ -175,6 +175,56 @@ defmodule Workflow.InterviewTest do
              "story deleted: not queued, its file is gone"
   end
 
+  test "a story or journey whose question is closed with nothing to build changed is not handed in; one whose scenarios changed with it is",
+       %{tmp_dir: dir} do
+    git = repo(dir)
+    stories = Path.join(dir, ".code_my_spec/stories")
+    journeys = Path.join(dir, ".code_my_spec/journeys")
+    File.mkdir_p!(stories)
+    File.mkdir_p!(journeys)
+
+    story =
+      "title: T\nstory: As an owner, I want x so that y.\njourney: j\nrules:\n" <>
+        "  - rule: R\n    scenarios:\n      - happy_path: H\n        enforce: true\n"
+
+    journey = "name: J\nstages:\n  - name: One\n    done_when: it is done\n"
+    asked = "questions:\n  - Should it also do z?\n"
+
+    for name <- ~w(taken_back answered),
+        do: File.write!(Path.join(stories, name <> ".yml"), story <> asked)
+
+    for name <- ~w(taken_back answered),
+        do: File.write!(Path.join(journeys, name <> ".yml"), journey <> asked)
+
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "asked"])
+    git.(["checkout", "-q", "-b", "interview/w"])
+
+    File.write!(Path.join(stories, "taken_back.yml"), story)
+    File.write!(Path.join(journeys, "taken_back.yml"), journey)
+
+    File.write!(
+      Path.join(stories, "answered.yml"),
+      story <> "      - also: Z\n        enforce: true\n"
+    )
+
+    File.write!(
+      Path.join(journeys, "answered.yml"),
+      journey <> "  - name: Two\n    done_when: z is done\n"
+    )
+
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "closed"])
+
+    written =
+      for folder <- ~w(journeys stories),
+          name <- ~w(answered taken_back),
+          do: ".code_my_spec/#{folder}/#{name}.yml"
+
+    assert Interview.moved(dir, "main", written) ==
+             [".code_my_spec/journeys/answered.yml", ".code_my_spec/stories/answered.yml"]
+  end
+
   test "a story the interview wrote with no enforced scenario is not queued", %{tmp_dir: dir} do
     path = ".code_my_spec/stories/s.yml"
     File.mkdir_p!(Path.join(dir, ".code_my_spec/stories"))

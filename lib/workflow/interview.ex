@@ -291,6 +291,10 @@ defmodule Workflow.Interview do
   # Seen live (2026-12-08): a backlog cleanup deleted ten stories and marked
   # seventeen built, every one was handed in to be built, and the architect
   # planned twelve of them, one for a story that was gone.
+  #
+  # A file whose question was closed with nothing to build changed is not one:
+  # seen live the same day, one interview opened a question on a built story,
+  # the next took it back, and the story was handed in to be built again.
   @doc false
   def moved(root, main, written) do
     base =
@@ -303,20 +307,41 @@ defmodule Workflow.Interview do
         [_, _, folder, _id] = Regex.run(@files, path),
         kind = if(folder == "stories", do: "story", else: "journey"),
         {:ok, now} <- [File.read(Path.join(root, path))],
-        was(root, base, path, kind) != ready(kind, {:ok, now}),
+        before <- [was(root, base, path)],
+        before == nil or
+          (ready(kind, {:ok, before}) != ready(kind, {:ok, now}) and
+             not only_asked?(kind, before, now)),
         do: path
   end
 
-  defp was(root, base, path, kind) do
+  defp was(root, base, path) do
     case Checkout.cmd(
            "git",
            ["show", "#{base}:#{path}"],
            [cd: root, stderr_to_stdout: true],
            &System.cmd/3
          ) do
-      {before, 0} -> ready(kind, {:ok, before})
+      {before, 0} -> before
       _absent -> nil
     end
+  end
+
+  # Whether the file is ready to build now and what is built from it (a story's
+  # rules and scenarios, a journey's stages) is as it was: only a question went.
+  defp only_asked?(kind, before, now),
+    do: ready(kind, {:ok, now}) == :build and built_from(kind, before) == built_from(kind, now)
+
+  defp built_from("story", yml) do
+    story = Workflow.StoryFile.read(yml)
+    {story["rules"], Workflow.StoryFile.criteria(story)}
+  end
+
+  defp built_from("journey", yml) do
+    yml
+    |> String.replace(~r/^questions:.*\n([ \t]+.*\n|\n)*/m, "")
+    |> String.split(~r/^stages:/m, parts: 2)
+    |> Enum.at(1, "")
+    |> String.trim()
   end
 
   # A story file is checked again as it lands: `bash` writes past the write tool.
