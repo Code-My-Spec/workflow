@@ -1,0 +1,5 @@
+{
+  "name": "hosting",
+  "description": "CodeMySpec hosting: the DevOps tools, deploy, backup and restore workflows for a project on CodeMySpec's servers.",
+  "version": "0.3.0"
+}
