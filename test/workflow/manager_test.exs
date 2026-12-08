@@ -741,6 +741,14 @@ defmodule Workflow.ManagerTest do
     assert {:ok, seen} = tool.("look").execute.(%{"id" => "i1", "kind" => "issue"}, %{})
     assert %{"log" => ^log, "working" => true} = Jason.decode!(seen)
 
+    # While its copy is set up for a new run, a look says so: what is kept is its last run's.
+    marker = Path.join([common, "workflow", "i1.copying"])
+    File.write!(marker, "")
+    assert Workflow.Checkout.copying?(repo, "i1")
+    assert {:ok, setting_up} = tool.("look").execute.(%{"id" => "i1", "kind" => "issue"}, %{})
+    assert setting_up =~ "its copy is being set up for a new run"
+    File.rm!(marker)
+
     # With no id it asks the server for the whole queue; with no server it says so.
     assert {:ok, queue} = tool.("look").execute.(%{}, %{})
     assert queue =~ "queue could not be read"

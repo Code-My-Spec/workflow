@@ -1674,10 +1674,24 @@ defmodule Workflow.Manager do
       },
       execute: fn
         %{"id" => id, "kind" => kind}, _context ->
-          case checkout(manager, id) &&
-                 Run.look(%{"id" => id, "kind" => kind, "root" => root(manager, id)}) do
-            %{} = seen -> {:ok, Jason.encode!(seen)}
-            _none -> {:ok, absent(manager, kind, id)}
+          cond do
+            # Seen live (2026-12-08): a plan pulled again was looked at while its
+            # copy was set up, and its last run's finished steps were read as this
+            # run's: what that run left is forgotten once the copy is made.
+            is_binary(manager["repo"]) and Checkout.copying?(manager["repo"], id) ->
+              {:ok,
+               "#{id}: its copy is being set up for a new run. What a look showed before " <>
+                 "is its last run's. Look again when its first step has started."}
+
+            seen =
+                checkout(manager, id) &&
+                  Run.look(%{"id" => id, "kind" => kind, "root" => root(manager, id)}) ->
+              if is_map(seen),
+                do: {:ok, Jason.encode!(seen)},
+                else: {:ok, absent(manager, kind, id)}
+
+            true ->
+              {:ok, absent(manager, kind, id)}
           end
 
         _whole_queue, _context ->
