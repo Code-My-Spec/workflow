@@ -625,6 +625,8 @@ defmodule Workflow.Run do
         {step, "stopped: #{note}"}
 
       owned ->
+        Checkout.latch(owned["root"], owned)
+
         case owned!(anew(owned), run, nil) do
           {_step, "started"} = started ->
             started

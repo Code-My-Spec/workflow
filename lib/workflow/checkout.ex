@@ -1093,6 +1093,45 @@ defmodule Workflow.Checkout do
   def test(root, dir, id), do: analyse(root, dir, "run", [], nil, "run/#{id}")
 
   @doc """
+  Latches a story's enforced scenarios in the work's copy as its build starts:
+  the project's own `just latch story <story file name>`, and the story file it
+  changed committed as `latch <name>`, so certify fails until each enforced
+  scenario has its test (John, 2026-12-07). The merge lands that one change
+  (`relatch/3`). Nothing for a work that is no story, a story with no file
+  here, a project with no such recipe, or a story with nothing to latch.
+  """
+  @spec latch(String.t(), map()) :: :ok
+  def latch(root, %{"kind" => "story"} = work) do
+    path = Workflow.StoryFile.located(work, root)
+    name = Path.basename(path, ".yml")
+    here = Path.join(root, work["project"] || ".")
+
+    with true <- File.exists?(Path.join(root, path)),
+         {_out, 0} <-
+           cmd("just", ["latch", "story", name],
+             cd: here,
+             stderr_to_stdout: true,
+             env: recipe_env([])
+           ),
+         {:ok, changed} when changed != "" <- git(root, ["status", "--porcelain", "--", path]),
+         {:ok, _added} <- git(root, ["add", "--", path]),
+         {:ok, _made} <- git(root, ["commit", "-q", "-m", "latch #{name}", "--", path]) do
+      Logger.info("[Workflow #{work["id"]}] latched #{path}")
+    else
+      {out, status} when is_integer(status) ->
+        unless missing?(out, "latch"),
+          do: Logger.warning("[Workflow #{work["id"]}] just latch failed: #{String.trim(out)}")
+
+      _nothing ->
+        :ok
+    end
+
+    :ok
+  end
+
+  def latch(_root, _work), do: :ok
+
+  @doc """
   Runs the project's demo, as `just demo <dir>` into the `demo` folder of the tree's
   analysis directory, the way certify is run, with the evidence context
   `demo/<work id>`: the evidence it leaves (its screenshots) is sent up as
@@ -1273,8 +1312,12 @@ defmodule Workflow.Checkout do
 
     for path <- kept do
       case git(main_copy, ["cat-file", "-e", "HEAD:" <> path]) do
-        {:ok, _there} -> git(main_copy, ["checkout", "HEAD", "--", path])
-        _none -> git(main_copy, ["rm", "-q", "-f", "--ignore-unmatch", "--", path])
+        {:ok, _there} ->
+          git(main_copy, ["checkout", "HEAD", "--", path])
+          relatch(main_copy, commit, path)
+
+        _none ->
+          git(main_copy, ["rm", "-q", "-f", "--ignore-unmatch", "--", path])
       end
     end
 
@@ -1289,6 +1332,26 @@ defmodule Workflow.Checkout do
       _unmerged ->
         with {:ok, _clean} <- merged, do: {:error, "the merge was left with conflicts"}
     end
+  end
+
+  # The one change to a story file a work lands: the latch the loop put on it
+  # when its build started (`latch/2`), as its own commit. That commit's change
+  # is made again on the main copy's file; where the file has since changed so
+  # that it does not apply, the main copy's stands unlatched.
+  defp relatch(main_copy, commit, path) do
+    name = Path.basename(path, ".yml")
+    patch = Path.join(System.tmp_dir!(), "latch-#{System.unique_integer([:positive])}.patch")
+    find = ["log", "-1", "--format=%H", "--fixed-strings", "--grep=latch #{name}"]
+
+    with {:ok, "" <> sha} when sha != "" <-
+           git(main_copy, find ++ ["HEAD..#{commit}", "--", path]),
+         {:ok, _out} <- git(main_copy, ["diff", "--output=#{patch}", "#{sha}^", sha, "--", path]),
+         {:error, why} <- git(main_copy, ["apply", "--index", patch]) do
+      Logger.warning("[Workflow] the latch on #{path} does not apply to the main copy's: #{why}")
+    end
+
+    File.rm(patch)
+    :ok
   end
 
   # Takes the remote branch's new commits into the main copy before a work

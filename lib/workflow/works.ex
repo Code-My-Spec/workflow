@@ -194,13 +194,13 @@ defmodule Workflow.Works do
     if bare?(record), do: read(record, content), else: plain(record)
   end
 
+  defp served(record), do: plain(record)
+
   # A subject that says nothing to build from: none, or only a title. Seen live
   # (2026-12-07): a journey the line fed came with `%{"text" => title}`, its file
   # was never read, and its specify step stopped it for having no stages.
   defp bare?(record),
     do: (record["subject"] || %{}) |> Map.take(~w(stages rules criteria story)) == %{}
-
-  defp served(record), do: plain(record)
 
   # shortcut: read as the file says, with none of a hand-in's checks (ids,
   # open questions); run it through the manager's hand-in when that bites.
