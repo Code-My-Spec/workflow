@@ -138,6 +138,43 @@ defmodule Workflow.InterviewTest do
     assert note =~ "enforce"
   end
 
+  test "only a file that is new, or ready for something else than it was on main, is handed in when the work lands; one deleted or only marked is not",
+       %{tmp_dir: dir} do
+    git = repo(dir)
+    stories = Path.join(dir, ".code_my_spec/stories")
+    File.mkdir_p!(stories)
+    stub = "title: T\nstory: As an owner, I want x so that y.\njourney: j\nrules:\n"
+
+    specified =
+      stub <>
+        "  - rule: R\n    scenarios:\n      - happy_path: H\n        enforce: true\n"
+
+    for name <- ~w(deleted marked grown),
+        do: File.write!(Path.join(stories, name <> ".yml"), specified)
+
+    File.write!(Path.join(stories, "specified.yml"), stub)
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "stories"])
+    git.(["checkout", "-q", "-b", "interview/w"])
+
+    File.rm!(Path.join(stories, "deleted.yml"))
+    File.write!(Path.join(stories, "marked.yml"), specified <> "built: true\n")
+    File.write!(Path.join(stories, "grown.yml"), specified <> "questions:\n  - One more thing\n")
+    File.write!(Path.join(stories, "specified.yml"), specified)
+    File.write!(Path.join(stories, "new.yml"), stub)
+    git.(["add", "-A"])
+    git.(["commit", "-q", "-m", "cleanup"])
+
+    written =
+      for name <- ~w(deleted grown marked new specified), do: ".code_my_spec/stories/#{name}.yml"
+
+    assert Interview.moved(dir, "main", written) ==
+             for(name <- ~w(grown new specified), do: ".code_my_spec/stories/#{name}.yml")
+
+    assert Interview.queue(%{"root" => dir}, [".code_my_spec/stories/deleted.yml"]) ==
+             "story deleted: not queued, its file is gone"
+  end
+
   test "a story the interview wrote with no enforced scenario is not queued", %{tmp_dir: dir} do
     path = ".code_my_spec/stories/s.yml"
     File.mkdir_p!(Path.join(dir, ".code_my_spec/stories"))

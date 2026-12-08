@@ -87,7 +87,9 @@ defmodule Workflow.Interview do
     case Enum.find_value(written, &refused(root, &1)) || left_behind(root, snapshot[:main]) do
       nil when snapshot.commits > 0 ->
         # The product manager's own work: it is the one that writes story files.
-        root |> Checkout.promote(snapshot, id, [], true) |> Map.put("written", written)
+        root
+        |> Checkout.promote(snapshot, id, [], true)
+        |> Map.put("written", moved(root, snapshot[:main], written))
 
       # An ask (`Workflow.Messages`) may have nothing of the product manager's to
       # do, or only a queue change: it ends there. Seen in the auction drill
@@ -119,7 +121,10 @@ defmodule Workflow.Interview do
           [_, _, folder, id] = Regex.run(@files, path) do
         kind = if folder == "stories", do: "story", else: "journey"
 
-        case ready(kind, File.read(Path.join(work["repo"] || work["root"] || "", path))) do
+        case gone_or_ready(kind, File.read(Path.join(work["repo"] || work["root"] || "", path))) do
+          :gone ->
+            "#{kind} #{id}: not queued, its file is gone"
+
           :stub ->
             "#{kind} #{id}: to be specified, #{inspect(Workflow.Works.hand_in(specify(kind, id, path)))}"
 
@@ -165,6 +170,9 @@ defmodule Workflow.Interview do
   end
 
   def ready(_kind, _unread), do: :build
+
+  defp gone_or_ready(_kind, {:error, :enoent}), do: :gone
+  defp gone_or_ready(kind, read), do: ready(kind, read)
 
   defp specify(kind, id, path),
     do: %{
@@ -277,6 +285,39 @@ defmodule Workflow.Interview do
   end
 
   defp written(_root, _main), do: []
+
+  # Of the files the branch changes, those to hand in when it lands (`queue/2`):
+  # a file that is new, or that is ready for something else than it was on main.
+  # Seen live (2026-12-08): a backlog cleanup deleted ten stories and marked
+  # seventeen built, every one was handed in to be built, and the architect
+  # planned twelve of them, one for a story that was gone.
+  @doc false
+  def moved(root, main, written) do
+    base =
+      case Checkout.cmd("git", ["merge-base", main, "HEAD"], [cd: root], &System.cmd/3) do
+        {sha, 0} -> String.trim(sha)
+        _none -> main
+      end
+
+    for path <- written,
+        [_, _, folder, _id] = Regex.run(@files, path),
+        kind = if(folder == "stories", do: "story", else: "journey"),
+        {:ok, now} <- [File.read(Path.join(root, path))],
+        was(root, base, path, kind) != ready(kind, {:ok, now}),
+        do: path
+  end
+
+  defp was(root, base, path, kind) do
+    case Checkout.cmd(
+           "git",
+           ["show", "#{base}:#{path}"],
+           [cd: root, stderr_to_stdout: true],
+           &System.cmd/3
+         ) do
+      {before, 0} -> ready(kind, {:ok, before})
+      _absent -> nil
+    end
+  end
 
   # A story file is checked again as it lands: `bash` writes past the write tool.
   defp refused(root, path) do
