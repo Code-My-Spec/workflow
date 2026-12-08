@@ -149,7 +149,13 @@ defmodule Workflow.ConversationTest do
            ]
 
     [system, _prompt, call, _end, words, output, last, closing] = lines
-    assert system["payload"] == %{"system_prompt" => system_prompt, "tools" => ["bash"]}
+
+    assert system["payload"] == %{
+             "system_prompt" => system_prompt,
+             "tools" => ["bash"],
+             "loop" => Workflow.Version.loop()
+           }
+
     assert system_prompt =~ "Fix it."
     assert call["payload"]["name"] == "bash"
 

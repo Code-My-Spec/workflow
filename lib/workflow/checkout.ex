@@ -1191,7 +1191,24 @@ defmodule Workflow.Checkout do
 
     if status == 0,
       do: %{"status" => "passed", "dir" => target},
-      else: %{"status" => "failed", "note" => note(output), "dir" => target}
+      else: %{"status" => "failed", "note" => failure(output, target), "dir" => target}
+  end
+
+  # Seen in the auction drill (2026-12-07): a recipe that keeps its results in
+  # its folder printed only `just`'s own last line, and the coder was told
+  # "recipe `run` failed" with no test named. The folder is said, so it is read.
+  defp failure(output, target) do
+    left =
+      case File.ls(target) do
+        {:ok, [_ | _] = files} ->
+          "\n\nWhat it left is in #{target} (#{files |> Enum.sort() |> Enum.take(12) |> Enum.join(", ")}): " <>
+            "read the results there for which tests failed and why."
+
+        _nothing ->
+          ""
+      end
+
+    note(output) <> left
   end
 
   # What a recipe the loop runs is given: the call's own `env`, and the plugin's

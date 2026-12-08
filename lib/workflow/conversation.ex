@@ -66,7 +66,12 @@ defmodule Workflow.Conversation do
   @spec begun(String.t() | nil, map(), String.t(), list()) :: :ok
   def begun(path, who, system_prompt, tools) do
     names = Enum.map(tools, &Alloy.Tool.Registry.to_inline(&1).name)
-    append(path, who, :system, %{system_prompt: system_prompt, tools: names})
+
+    append(path, who, :system, %{
+      system_prompt: system_prompt,
+      tools: names,
+      loop: Workflow.Version.loop()
+    })
   rescue
     error -> Logger.warning("[Workflow] conversation #{path} not written: #{inspect(error)}")
   end

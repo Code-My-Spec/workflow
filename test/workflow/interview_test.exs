@@ -302,4 +302,18 @@ defmodule Workflow.InterviewTest do
 
     assert note =~ ".code_my_spec/journeys/j1.yml still lists it in a stage"
   end
+
+  # Seen in the auction drill (2026-12-07): an ask that was not the product
+  # manager's to do was pushed until it committed a notes file.
+  test "an ask passed with nothing committed ends there; any other work is told to commit",
+       %{tmp_dir: dir} do
+    repo(dir)
+    snapshot = %{main: "main", commits: 0, results: %{}}
+
+    assert %{"status" => "promoted"} =
+             Interview.perform("promote", %{"root" => dir, "id" => "ask-55a0f3e2"}, snapshot)
+
+    assert %{"status" => "refused"} =
+             Interview.perform("promote", %{"root" => dir, "id" => "w"}, snapshot)
+  end
 end

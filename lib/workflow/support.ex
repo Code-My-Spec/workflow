@@ -347,7 +347,7 @@ defmodule Workflow.Support do
   @private "Refused: the loop's own state is not yours to read. Nothing was read."
 
   defp read do
-    module = Alloy.Tool.Core.Read
+    module = Workflow.Read
 
     Alloy.Tool.inline(
       name: module.name(),
@@ -361,7 +361,7 @@ defmodule Workflow.Support do
   end
 
   defp bash do
-    module = Alloy.Tool.Core.Bash
+    module = Workflow.Bash
 
     Alloy.Tool.inline(
       name: "bash",

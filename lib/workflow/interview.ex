@@ -89,6 +89,12 @@ defmodule Workflow.Interview do
         # The product manager's own work: it is the one that writes story files.
         root |> Checkout.promote(snapshot, id, [], true) |> Map.put("written", written)
 
+      # An ask (`Workflow.Messages`) may have nothing of the product manager's to
+      # do, or only a queue change: it ends there. Seen in the auction drill
+      # (2026-12-07): one committed a notes file only to get out.
+      nil when binary_part(id, 0, min(byte_size(id), 4)) == "ask-" ->
+        %{"status" => "promoted", "note" => "Nothing was committed, so nothing was landed."}
+
       nil ->
         refused("Nothing is committed. Write the files, commit them with git, and pass again.")
 

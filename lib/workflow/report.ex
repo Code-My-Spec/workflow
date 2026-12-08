@@ -138,6 +138,7 @@ defmodule Workflow.Report do
         "commit" => Checkout.commit(root),
         "at" => Checkout.now(),
         "machine" => machine(),
+        "loop" => Workflow.Version.loop(),
         "note" => note(seen)
       }
 

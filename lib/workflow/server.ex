@@ -69,21 +69,53 @@ defmodule Workflow.Server do
   def call("pull", payload, timeout) do
     case Workflow.Run.pulls() do
       :off ->
-        {:error, :pulls_off}
+        skipped(
+          if Application.get_env(:workflow, :pulls_off, false),
+            do: "every project's pulls are switched off",
+            else: "this project is not in the pull list"
+        )
 
       :open ->
+        asking()
         pushed("pull", payload, timeout)
 
       %{} = caps ->
-        free = Workflow.Run.capped(payload["free"] || %{}, caps)
+        offered = payload["free"] || %{}
+        free = Workflow.Run.capped(offered, caps)
 
-        if Enum.all?(free, fn {_worker, n} -> n == 0 end),
-          do: {:error, :pulls_off},
-          else: pushed("pull", Map.put(payload, "free", free), timeout)
+        if Enum.all?(free, fn {_worker, n} -> n == 0 end) do
+          skipped(
+            "nothing is free within its caps: free #{inspect(offered)}, caps #{inspect(caps)}, " <>
+              "#{Workflow.Run.running()} of its works running"
+          )
+        else
+          asking()
+          pushed("pull", Map.put(payload, "free", free), timeout)
+        end
     end
   end
 
   def call(event, payload, timeout), do: pushed(event, payload, timeout)
+
+  # Seen in the auction drill (2026-12-07): a project left out of the pull list
+  # pulled nothing and said nothing. Why a pull is not sent is logged, once each
+  # time the reason changes, not at every tick.
+  defp skipped(why) do
+    key = {__MODULE__, :pull_skipped, Workflow.Project.current()}
+
+    if :persistent_term.get(key, nil) != why do
+      :persistent_term.put(key, why)
+      Logger.info("[Workflow] not pulling: #{why}")
+    end
+
+    {:error, :pulls_off}
+  end
+
+  defp asking do
+    key = {__MODULE__, :pull_skipped, Workflow.Project.current()}
+    if :persistent_term.get(key, nil), do: :persistent_term.erase(key)
+    :ok
+  end
 
   defp pushed(event, payload, timeout) do
     case line() do

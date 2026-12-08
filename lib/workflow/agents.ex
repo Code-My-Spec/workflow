@@ -24,10 +24,10 @@ defmodule Workflow.Agents do
   @writer "\n\nNever add a path git ignores: no `git add -f`, nothing under a folder .gitignore names."
 
   @tools %{
-    read: Alloy.Tool.Core.Read,
+    read: Workflow.Read,
     edit: Alloy.Tool.Core.Edit,
     write: Workflow.Write,
-    bash: Alloy.Tool.Core.Bash,
+    bash: Workflow.Bash,
     reorder_backlog: Workflow.ReorderBacklog,
     list_queue: Workflow.QueueTools.List,
     update_queue_entry: Workflow.QueueTools.Update,
@@ -148,6 +148,7 @@ defmodule Workflow.Agents do
           working_directory: root,
           system_prompt: system,
           max_retries: 0,
+          tool_timeout: Workflow.Bash.tool_timeout(),
           # Alloy's 25 ran out on a large codebase before the coder had changed a line.
           max_turns: 200,
           on_event: fn event ->
@@ -479,7 +480,7 @@ defmodule Workflow.Agents do
           said = %{"status" => input["decision"], "note" => input["note"]}
 
           said =
-            case Enum.filter(List.wrap(input["gaps"]), &(is_binary(&1) and &1 != "")) do
+            case Enum.filter(listed(input["gaps"]), &(is_binary(&1) and &1 != "")) do
               [] -> said
               gaps -> Map.put(said, "gaps", gaps)
             end
@@ -579,4 +580,15 @@ defmodule Workflow.Agents do
 
   def keep(conversation, who, event),
     do: Workflow.Conversation.append(conversation, who, :event, event)
+
+  # Seen live (2026-12-07): a reviewer gave `gaps` as one JSON string of the
+  # list, twice, and the manager got one long line to split by eye.
+  defp listed("[" <> _rest = text) do
+    case Jason.decode(text) do
+      {:ok, list} when is_list(list) -> list
+      _not_a_list -> [text]
+    end
+  end
+
+  defp listed(gaps), do: List.wrap(gaps)
 end

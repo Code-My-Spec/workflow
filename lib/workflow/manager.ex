@@ -228,6 +228,7 @@ defmodule Workflow.Manager do
             context: %{bash_env: Map.new(Workflow.Plugin.env())},
             system_prompt: system,
             max_retries: 0,
+            tool_timeout: Workflow.Bash.tool_timeout(),
             max_turns: 200,
             on_event: &Agents.keep(conversation, who, &1)
           ] ++ window(provider)
@@ -452,7 +453,7 @@ defmodule Workflow.Manager do
             forward_request(manager),
             file_issue(manager),
             replan(manager),
-            code(manager, Alloy.Tool.Core.Read),
+            code(manager, Workflow.Read),
             code(manager, Alloy.Tool.Core.Edit),
             code(manager, Workflow.Write),
             bash(manager)
@@ -524,7 +525,7 @@ defmodule Workflow.Manager do
             path = Path.expand(input["file_path"] || "", folder)
 
             refused =
-              module != Alloy.Tool.Core.Read &&
+              module != Workflow.Read &&
                 Workflow.Manager.Guard.write(path, main(manager))
 
             if is_binary(refused),
@@ -540,7 +541,7 @@ defmodule Workflow.Manager do
   end
 
   defp bash(manager) do
-    module = Alloy.Tool.Core.Bash
+    module = Workflow.Bash
     schema = module.input_schema()
 
     Alloy.Tool.inline(
@@ -633,6 +634,12 @@ defmodule Workflow.Manager do
 
           not match?(%{"kind" => ^kind}, Checkout.kept(root, id)) ->
             {:ok, "Refused: there is no #{kind} #{id} kept in #{root}. Nothing was resumed."}
+
+          kind == "journey" and Checkout.kept(root, id)["stages"] in [nil, []] ->
+            {:ok,
+             "Refused: the #{id} kept here has no stages, so no step of it can run and a note " <>
+               "to its agent cannot give it any. Nothing was resumed. Hand it in again by its " <>
+               "id and kind: its stages are then read from its journey file."}
 
           resumed_often?(root, id) ->
             {:ok,

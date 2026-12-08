@@ -47,8 +47,9 @@ defmodule Workflow.Messages do
          "`delete_queue_entry`, `update_queue_entry`), which changes no file. " <>
          "Do what it asks if it is yours to do, commit, and call `decide` with pass. Ask the " <>
          "person only when doing it would change what the product does and the message does " <>
-         "not settle how; otherwise open no round. If it is not yours to do, change nothing " <>
-         "and say why in your `decide` note."
+         "not settle how; otherwise open no round. If it is not yours to do, change nothing, " <>
+         "commit nothing, and call `decide` with pass, saying why in its note: a pass with " <>
+         "nothing committed ends this work. Never fail it for that."
 
   @connect_timeout_ms 2_000
 

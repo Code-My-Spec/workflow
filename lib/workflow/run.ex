@@ -1504,6 +1504,21 @@ defmodule Workflow.Run do
   end
 
   @doc """
+  Sets one project's pull caps in the list, leaving every other project's as
+  it is (`"top"` names the project at the top; `nil` for `caps` takes the
+  project out, which is off). Seen live (2026-12-07): the whole list was
+  written again twice, each time dropping a project someone else had added.
+  Answers the list as it now stands.
+  """
+  @spec set_pulls(String.t(), map() | nil) :: map()
+  def set_pulls(project, caps) when is_binary(project) do
+    list = Application.get_env(:workflow, :pulls) || %{}
+    list = if caps, do: Map.put(list, project, caps), else: Map.delete(list, project)
+    Application.put_env(:workflow, :pulls, list)
+    list
+  end
+
+  @doc """
   `free` as a pull may say it under `caps`: `"build"` is the cap less the works
   running in this project now, so a cap of 1 is one build at a time; any other
   worker is the lesser of what is free and its cap.
