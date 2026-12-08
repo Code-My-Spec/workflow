@@ -1678,7 +1678,8 @@ defmodule Workflow.Manager do
             # Seen live (2026-12-08): a plan pulled again was looked at while its
             # copy was set up, and its last run's finished steps were read as this
             # run's: what that run left is forgotten once the copy is made.
-            is_binary(manager["repo"]) and Checkout.copying?(manager["repo"], id) ->
+            is_binary(manager["repo"]) and File.dir?(manager["repo"]) and
+                Checkout.copying?(manager["repo"], id) ->
               {:ok,
                "#{id}: its copy is being set up for a new run. What a look showed before " <>
                  "is its last run's. Look again when its first step has started."}
