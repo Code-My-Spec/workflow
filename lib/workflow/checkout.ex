@@ -276,6 +276,28 @@ defmodule Workflow.Checkout do
   end
 
   @doc """
+  Takes back a stop for good (`cancel/3`) of the `kind` work for `id`: one made
+  by mistake. A mark kept with no kinds is every kind's, and is taken back whole.
+  """
+  @spec uncancel(String.t(), String.t(), String.t()) :: :ok
+  def uncancel(repo, id, kind) do
+    update(repo, id, fn kept ->
+      case kept["cancelled"] do
+        %{"kinds" => [_ | _] = kinds} = mark ->
+          case kinds -- [kind] do
+            [] -> Map.delete(kept, "cancelled")
+            left -> Map.put(kept, "cancelled", %{mark | "kinds" => left})
+          end
+
+        _whole_or_none ->
+          Map.delete(kept, "cancelled")
+      end
+    end)
+
+    :ok
+  end
+
+  @doc """
   Whether the `kind` work for `id` was stopped for good (any kind's, with no
   `kind`); false where `dir` is no git checkout.
   """

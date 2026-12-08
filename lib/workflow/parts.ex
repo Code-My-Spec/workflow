@@ -237,9 +237,10 @@ defmodule Workflow.Parts do
 
     %{
       note:
-        "Write one test for #{word} #{n}, with the text \"#{snapshot.id}: #{word} #{n}\" " <>
-          "in its name: #{inspect(Enum.at(parts, n - 1))}. It must fail against the code " <>
-          "as it stands.",
+        "No test here has \"#{snapshot.id}: #{word} #{n}\" in its name, which is how " <>
+          "the test for #{word} #{n} is found; one named otherwise is not counted. Write " <>
+          "that test, or rename the one there is: #{inspect(Enum.at(parts, n - 1))}. A new " <>
+          "one must fail against the code as it stands.",
       stage: n
     }
   end

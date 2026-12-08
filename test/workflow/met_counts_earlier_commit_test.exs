@@ -50,7 +50,7 @@ defmodule Workflow.MetCountsEarlierCommitTest do
     git(dir, ~w(commit -q -m qa))
 
     # ...and calls it met in the next, committing nothing: the work moves on.
-    assert %{stage: 2, note: "Write one test for criterion 2" <> _} =
+    assert %{stage: 2, note: "No test here has \"" <> _} =
              Workflow.Story.status(%{name: "specify"}, snapshot(dir, true, 1, 1))
   end
 

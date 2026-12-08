@@ -105,6 +105,7 @@ defmodule Workflow.ManagerTest do
              "stop",
              "tap_out",
              "tell",
+             "unstop",
              "write"
            ]
 

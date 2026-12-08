@@ -822,7 +822,8 @@ defmodule Workflow.RouterTest do
              "start_task",
              "stop",
              "tap_out",
-             "tell"
+             "tell",
+             "unstop"
            ]
 
     for tool <- tools do
@@ -1004,7 +1005,7 @@ defmodule Workflow.RouterTest do
     listed = post_to("/mcp/manager", %{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
     assert listed.status == 200
 
-    assert %{"result" => %{"tools" => [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _]}} =
+    assert %{"result" => %{"tools" => [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _]}} =
              Jason.decode!(listed.resp_body)
 
     # No recipient named manager: an inbox, read by whoever acts as the manager.
@@ -1064,7 +1065,7 @@ defmodule Workflow.RouterTest do
     assert %{"result" => %{"tools" => tools}} = Jason.decode!(listed.resp_body)
 
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
-             ~w(add_ledger_row close_ledger_row decide hand_in inbox look message_chat pause resume say send_message start_task stop tap_out tell)
+             ~w(add_ledger_row close_ledger_row decide hand_in inbox look message_chat pause resume say send_message start_task stop tap_out tell unstop)
 
     # A say to the manager is delivered by its recipient kind: one user message on its socket.
     assert %{"result" => %{"content" => [%{"text" => answer}]} = result} =

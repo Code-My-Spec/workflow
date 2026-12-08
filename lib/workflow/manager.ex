@@ -465,6 +465,7 @@ defmodule Workflow.Manager do
       look(manager),
       told(manager),
       stop(manager),
+      unstop(manager),
       message_chat(),
       send_message(),
       add_ledger_row(),
@@ -619,7 +620,8 @@ defmodule Workflow.Manager do
             {:ok, "Refused: there is no repository configured. Nothing was resumed."}
 
           Checkout.cancelled?(manager["repo"], id, kind) ->
-            {:ok, "#{id}: it was stopped for good, and never runs again."}
+            {:ok,
+             "#{id}: it was stopped for good, and does not run again. If that stop was a mistake and a person wants the work back, `unstop` takes it back."}
 
           held = Checkout.held(manager["repo"], id) ->
             {:ok,
@@ -1024,6 +1026,39 @@ defmodule Workflow.Manager do
     )
   end
 
+  # A stop for good is for good so that nothing starts the work again by itself;
+  # one made by mistake had no way back (seen live, 2026-12-08: a journey stopped
+  # while its setup failed could not be handed in again, and its slug is its id).
+  defp unstop(manager) do
+    Alloy.Tool.inline(
+      name: "unstop",
+      description:
+        "Take back a stop for good that was a mistake, so the work can be handed in again. " <>
+          "It starts nothing: hand the work in afterwards. Only when a person asked for " <>
+          "this work back by its id.",
+      input_schema: %{
+        type: "object",
+        properties: %{id: %{type: "string"}, kind: %{type: "string", enum: Run.kinds()}},
+        required: ["id", "kind"]
+      },
+      execute: fn %{"id" => "" <> id, "kind" => "" <> kind}, _context ->
+        repo = manager["repo"]
+
+        cond do
+          not (is_binary(repo) and File.exists?(Path.join(repo, ".git"))) ->
+            {:ok, "Refused: #{inspect(repo)} is not a git checkout. Nothing was changed."}
+
+          not Checkout.cancelled?(repo, id, kind) ->
+            {:ok, "#{id}: no #{kind} under that id is stopped for good. Nothing was changed."}
+
+          true ->
+            Checkout.uncancel(repo, id, kind)
+            {:ok, "#{id}: its stop for good is taken back. Hand it in again to run it."}
+        end
+      end
+    )
+  end
+
   # Sends the person's chat a message over the server line (`Workflow.Server`):
   # `message` {text} pushed on `loop:<project>`, answered ok {id}.
   defp message_chat do
@@ -1168,7 +1203,8 @@ defmodule Workflow.Manager do
     cond do
       # Stopped for good: nothing of it, its file included, comes back.
       Checkout.cancelled?(manager["repo"], input["id"], input["kind"]) ->
-        {:ok, "#{input["id"]}: it was stopped for good, and never runs again."}
+        {:ok,
+         "#{input["id"]}: it was stopped for good, and does not run again. If that stop was a mistake and a person wants the work back, `unstop` takes it back."}
 
       # A kind with no template (devops is run by CI tooling, not the loop).
       input["kind"] not in Run.kinds() ->
@@ -1664,7 +1700,7 @@ defmodule Workflow.Manager do
         none
 
       Checkout.cancelled?(repo, id, kind) ->
-        "#{none} It was stopped for good, and never runs again."
+        "#{none} It was stopped for good, and does not run again. If that stop was a mistake and a person wants the work back, `unstop` takes it back."
 
       Checkout.landed?(repo, kind, id) ->
         "#{none} It landed: it is merged in the main copy. Do not hand it in again."
@@ -1727,7 +1763,8 @@ defmodule Workflow.Manager do
         {:ok, "#{work["id"]}: its repository is not a git checkout."}
 
       {:cancelled, _agent} ->
-        {:ok, "#{work["id"]}: it was stopped for good, and never runs again."}
+        {:ok,
+         "#{work["id"]}: it was stopped for good, and does not run again. If that stop was a mistake and a person wants the work back, `unstop` takes it back."}
 
       {nil, _agent} ->
         {:ok, "#{work["id"]}: done.#{log(work)}"}

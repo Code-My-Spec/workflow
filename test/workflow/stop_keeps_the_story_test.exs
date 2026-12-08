@@ -110,6 +110,30 @@ defmodule Workflow.StopKeepsTheStoryTest do
     assert git(repo, ["log", "--diff-filter=D", "--format=%H", "--", @path]) == ""
   end
 
+  test "a stop for good made by mistake is taken back with unstop, and the story runs when handed in again",
+       %{repo: repo, tool: tool} do
+    agent = running(tool)
+    ref = Process.monitor(agent)
+    assert {:ok, _said} = tool.("stop").execute.(%{"id" => "s1", "kind" => "story"}, %{})
+    send(agent, :go)
+    assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 5_000
+
+    assert {:ok, refused} = tool.("hand_in").execute.(%{"kind" => "story", "id" => "s1"}, %{})
+    assert refused =~ "stopped for good"
+    assert refused =~ "unstop"
+
+    assert {:ok, none} = tool.("unstop").execute.(%{"id" => "s1", "kind" => "issue"}, %{})
+    assert none =~ "Nothing was changed"
+    assert Workflow.Checkout.cancelled?(repo, "s1", "story")
+
+    assert {:ok, said} = tool.("unstop").execute.(%{"id" => "s1", "kind" => "story"}, %{})
+    assert said =~ "taken back"
+    refute Workflow.Checkout.cancelled?(repo, "s1")
+
+    assert {:ok, _said} = tool.("hand_in").execute.(%{"kind" => "story", "id" => "s1"}, %{})
+    assert_receive {:agent, _agent, _step, %{"id" => "s1"}}, 5_000
+  end
+
   test "stop-keeps-the-story: criterion 2 - a stopped story work never runs an agent again and never promotes, and its checkout and branch are removed",
        %{repo: repo, tool: tool} do
     agent = running(tool)
