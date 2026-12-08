@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""The enforcer for a Rust project: what is latched must have its test.
+
+  enforcer [--format sarif] [--tests <folder>]...
+  enforcer latch story|journey <file name, no extension>
+
+- A story scenario (`.code_my_spec/stories/*.yml`) with `enforce: true` and
+  `latch: true` must have a test tagged `criterion: "<its id>"`.
+- A journey stage (`.code_my_spec/journeys/*.yml`) with `latch: true` must
+  have a test in a file tagged `journey: "<slug>"`, itself tagged
+  `stage: "<its id>"`.
+
+Tags are comment lines in the test files under each `--tests` folder (default
+`tests`), as the evidence writer reads them: `// journey: "<slug>"` anywhere
+in a file is every test in it; `// criterion: "<id>"` and `// stage: "<id>"`
+are the next test below. A test is a `fn` under a `#[test]`, `#[tokio::test]`,
+`#[sqlx::test]`...; one under `#[ignore]` does not count. Findings go to
+stderr, `--format sarif` prints them as SARIF on stdout, and it exits 1 when
+there is any.
+
+`latch` adds `latch: true` under a story's enforced scenarios, or a journey's
+stages not marked `enforce: false`, and changes nothing else in the file: the
+loop runs it when that build starts. client_utils' `ClientUtils.Enforcer`
+holds the same rules for Elixir.
+
+Python 3 standard library only.
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+STORIES = Path(".code_my_spec/stories")
+JOURNEYS = Path(".code_my_spec/journeys")
+RULE = "latched-untested"
+
+TAG = re.compile(r'^\s*//+\s*(journey|stage|criterion): "([^"]+)"\s*$')
+TEST = re.compile(r"^\s*#\[\s*(?:[\w:]+::)?test\b")
+IGNORE = re.compile(r"^\s*#\[\s*ignore\b")
+FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+\w+")
+
+
+def usage():
+    sys.exit(__doc__.split("\n\n")[1])
+
+
+## The YAML: block-style mappings and lists, as the server writes them.
+
+
+def scalar(value):
+    value = value.strip()
+    if value and value[0] in "\"'":
+        return value[1 : value.find(value[0], 1)] if value.count(value[0]) > 1 else value[1:]
+    return value.split(" #")[0].strip()
+
+
+def items(text):
+    """Each list item that is a mapping: (top-level key, nested?, {key: value})."""
+    found, stack, top = [], [], None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if item := re.match(r"^\s*- ([\w-]+):(.*)$", line):
+            stack = [s for s in stack if s[0] < indent]
+            keys = {item.group(1): scalar(item.group(2))}
+            found.append((top, bool(stack), keys))
+            stack.append((indent, indent + 2, keys))
+        elif key := re.match(r"^\s*([\w-]+):(.*)$", line):
+            stack = [s for s in stack if s[1] <= indent]
+            if indent == 0:
+                top, stack = key.group(1), []
+            elif stack and stack[-1][1] == indent:
+                stack[-1][2][key.group(1)] = scalar(key.group(2))
+    return found
+
+
+def top_key(text, name):
+    found = re.search(rf"^{name}:(.*)$", text, re.M)
+    return scalar(found.group(1)) if found else None
+
+
+## The tests.
+
+
+def tagged(folders):
+    """The tags of every test that runs: (criterion ids, {(journey, stage id)})."""
+    criteria, stages = set(), set()
+    for folder in folders:
+        for path in sorted(Path(folder).rglob("*.rs")):
+            lines = path.read_text(errors="replace").splitlines()
+            tags = [TAG.match(line) for line in lines]
+            journeys = [t.group(2) for t in tags if t and t.group(1) == "journey"]
+            pending, test, ignored = [], False, False
+            for line, tag in zip(lines, tags):
+                if tag and tag.group(1) != "journey":
+                    pending.append((tag.group(1), tag.group(2)))
+                test = test or bool(TEST.match(line))
+                ignored = ignored or bool(IGNORE.match(line))
+                if FN.match(line):
+                    if test and not ignored:
+                        for kind, value in pending:
+                            if kind == "criterion":
+                                criteria.add(value)
+                            else:
+                                stages.update((j, value) for j in journeys)
+                    pending, test, ignored = [], False, False
+    return criteria, stages
+
+
+def missing(folders):
+    criteria, stages = tagged(folders)
+    found = []
+    for file in sorted(STORIES.glob("*.yml")):
+        for top, _nested, keys in items(file.read_text()):
+            if top == "rules" and keys.get("enforce") == "true" and keys.get("latch") == "true":
+                id = keys.get("id", "")
+                if id not in criteria:
+                    found.append(
+                        (file, f'latched scenario {id} has no test that runs tagged criterion: "{id}"')
+                    )
+    for file in sorted(JOURNEYS.glob("*.yml")):
+        text = file.read_text()
+        slug = top_key(text, "slug") or file.stem
+        for top, nested, keys in items(text):
+            if top == "stages" and not nested and keys.get("latch") == "true":
+                id = keys.get("id", "")
+                if (slug, id) not in stages:
+                    found.append(
+                        (
+                            file,
+                            f'latched stage {id} has no test that runs tagged journey: "{slug}" and stage: "{id}"',
+                        )
+                    )
+    return found
+
+
+def sarif(found):
+    return {
+        "version": "2.1.0",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "enforcer",
+                        "rules": [
+                            {
+                                "id": RULE,
+                                "shortDescription": {"text": "A latched scenario or stage has a test that runs"},
+                            }
+                        ],
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": RULE,
+                        "level": "error",
+                        "message": {"text": text},
+                        "locations": [{"physicalLocation": {"artifactLocation": {"uri": str(file)}}}],
+                    }
+                    for file, text in found
+                ],
+            }
+        ],
+    }
+
+
+## Latching: a line-for-line port of ClientUtils.Enforcer.latch/2.
+
+
+def latch_story(lines):
+    out = []
+    for at, line in enumerate(lines):
+        out.append(line)
+        if m := re.match(r'^(\s*)(- )?enforce:\s*"?true"?\s*$', line):
+            pad = m.group(1) + ("  " if m.group(2) else "")
+            if not latched(lines, at, len(pad)):
+                out.append(pad + "latch: true")
+    return out
+
+
+# Whether the scenario around line `at`, whose keys sit at `indent`, has a latch line.
+def latched(lines, at, indent):
+    def key(line):
+        return re.match(rf"^\s{{{indent}}}\S", line) and not re.match(rf"^\s{{{indent}}}- ", line)
+
+    def opens(line):
+        return re.match(rf"^\s{{{max(indent - 2, 0)}}}- ", line)
+
+    before = []
+    for line in reversed(lines[:at]):
+        if not (key(line) or opens(line)):
+            break
+        before.append(line)
+    first = next((n for n, line in enumerate(before) if opens(line)), len(before) - 1)
+    before = before[: first + 1]
+    rest = []
+    for line in lines[at + 1 :]:
+        if not key(line):
+            break
+        rest.append(line)
+    return any(re.match(r"^\s*(- )?latch:", line) for line in before + rest)
+
+
+# A stage opens at `- id:` and runs to the next one; its keys sit two past the dash.
+def latch_journey(lines):
+    chunks = []
+    for line in lines:
+        if not chunks or re.match(r"^\s*- id:", line):
+            chunks.append([line])
+        else:
+            chunks[-1].append(line)
+    out = []
+    for first, *rest in chunks:
+        m = re.match(r"^(\s*)- id:", first)
+        if m and not any(re.match(r'^\s*(latch:|enforce:\s*"?false)', line) for line in [first, *rest]):
+            out += [first, m.group(1) + "  latch: true", *rest]
+        else:
+            out += [first, *rest]
+    return out
+
+
+def latch(kind, name):
+    path = (STORIES if kind == "story" else JOURNEYS) / f"{name}.yml"
+    try:
+        with open(path, newline="") as f:
+            lines = f.read().split("\n")
+    except OSError as e:
+        sys.exit(f"{path}: {e.strerror}")
+    done = latch_story(lines) if kind == "story" else latch_journey(lines)
+    with open(path, "w", newline="") as f:
+        f.write("\n".join(done))
+    print(f"latched {len(done) - len(lines)} of {kind} {name}")
+
+
+def main(argv):
+    if len(argv) == 3 and argv[0] == "latch" and argv[1] in ("story", "journey"):
+        return latch(argv[1], argv[2])
+    folders, format = [], None
+    while argv:
+        flag, value, argv = argv[0], argv[1] if len(argv) > 1 else None, argv[2:]
+        if flag == "--tests" and value:
+            folders.append(value)
+        elif flag == "--format" and value == "sarif":
+            format = value
+        else:
+            usage()
+    found = missing(folders or ["tests"])
+    # Findings first, on stderr, so stdout stays the SARIF alone.
+    for file, text in found:
+        print(f"{file}: {text}", file=sys.stderr, flush=True)
+    if format:
+        print(json.dumps(sarif(found)))
+    sys.exit(1 if found else 0)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
