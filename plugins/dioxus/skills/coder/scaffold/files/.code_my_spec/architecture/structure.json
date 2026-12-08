@@ -1,0 +1,9 @@
+{
+  "existing_violations": "block",
+  "acyclic": false,
+  "modules": [
+    {"name": "app", "namespaces": ["__app__"], "paths": ["src/**"], "exports": ["__app__::*"]},
+    {"name": "server", "parent": "app", "namespaces": ["__app__::server"], "paths": ["src/server/**"], "exports": ["__app__::server::*"], "may_depend_on": ["ui"]},
+    {"name": "ui", "parent": "app", "namespaces": ["__app__::ui"], "paths": ["src/ui/**"], "exports": ["__app__::ui::*"], "may_depend_on": ["server"]}
+  ]
+}

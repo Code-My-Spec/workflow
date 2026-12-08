@@ -1,0 +1,78 @@
+# Kamal's base config for __app__: each destination, config/deploy.<env>.yml,
+# is merged over it, and names its own host and APP_ENV, so one image
+# serves every environment. Yours to change. CodeMySpec's deploy workflow runs it.
+service: __app__
+# ghcr wants owner/name in lower case: in a workflow run, the repository's own.
+image: <%= ENV["CMS_IMAGE_REPO"] || ENV["GITHUB_REPOSITORY"]&.downcase || "__app__" %>
+
+servers:
+  web:
+    hosts:
+      - <%= ENV["CMS_DEPLOY_HOST_IP"] || "<PROD_HOST_IP>" %>
+    # No network here: a destination names its own (uat and prod join db_net),
+    # and dev, on the shared dev box, must name none. Kamal's merge cannot
+    # take one away.
+
+proxy:
+  ssl: true
+  host: <%= ENV["CMS_DEPLOY_HOST"] || "<PROD_HOST>" %>
+  app_port: 4000
+  healthcheck:
+    # src/server/health.rs. The proxy gates the traffic swap on this.
+    path: /health
+
+registry:
+  # ghcr.io when the environment's file has no CMS_REGISTRY_SERVER (a first
+  # provision loads this config before it writes one).
+  server: <%= ENV["CMS_REGISTRY_SERVER"] || "ghcr.io" %>
+  username: <%= ENV["KAMAL_REGISTRY_USERNAME"] %>
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+builder:
+  # Must match the host, or the container starts and immediately dies.
+  # Provisioning sets CMS_TARGET_ARCH from the server it verified; the
+  # fallback is this environment's usual box.
+  arch: <%= ENV["CMS_TARGET_ARCH"] || "amd64" %>
+  local: true
+  # The build's layers are kept in the registry beside the image, under a tag
+  # of their own for each architecture, so a runner that has built nothing
+  # before still compiles only what changed (see the Dockerfile).
+  cache:
+    type: registry
+    options: mode=max
+    image: <%= ENV["CMS_IMAGE_REPO"] || ENV["GITHUB_REPOSITORY"]&.downcase || "__app__" %>:build-cache-<%= ENV["CMS_TARGET_ARCH"] || "amd64" %>
+
+env:
+  clear:
+    # APP_ENV, not MIX_ENV. One prod image serves both environments and this
+    # is what selects which secrets it decrypts.
+    APP_ENV: prod
+    DEPLOY_HOST: <%= ENV["CMS_DEPLOY_HOST"] || "<PROD_HOST>" %>
+    PORT: 4000
+  secret:
+    # The only secret the deploy tool carries. Everything else is decrypted
+    # at boot from the SOPS-encrypted env file in the release.
+    - SOPS_AGE_KEY
+
+ssh:
+  user: root
+  # Which key, and only that key. Without this, kamal's net-ssh offers every
+  # identity the agent holds and a box with the default `MaxAuthTries 6`
+  # disconnects before reaching the right one:
+  #
+  #   ERROR (Net::SSH::Disconnect): disconnected: Too many authentication
+  #   failures (2)
+  #
+  # Setup passes the path to the key it provisioned the box with. A person
+  # running this by hand falls through to their own agent, which is what they
+  # want.
+<% if ENV["CMS_SSH_KEY_PATH"] %>  keys_only: true
+  keys: [ "<%= ENV["CMS_SSH_KEY_PATH"] %>" ]
+<% end %>
+<% if ENV["CMS_SSH_PORT"] %>  # Unset for any real box, which is on 22. This exists so the deploy can be
+  # aimed at a local container fleet over a published loopback port — and the
+  # point of that fleet is to run this same config rather than a parallel one,
+  # so it gets a knob instead of a copy.
+  port: <%= ENV["CMS_SSH_PORT"] %>
+<% end %>
