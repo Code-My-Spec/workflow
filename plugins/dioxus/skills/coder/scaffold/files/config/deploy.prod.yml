@@ -1,0 +1,48 @@
+# Kamal's prod destination for __app__, merged over config/deploy.yml.
+# CodeMySpec's deploy workflow runs it with envs/prod.enc.env decrypted
+# and exported, so DEPLOY_HOST comes from there. On your own server
+# (CMS_OWN_SERVER, which provisioning writes) the box holds its own Postgres
+# and nothing of CodeMySpec's: no shared database network, no telemetry.
+<% own = ENV["CMS_OWN_SERVER"] == "1" %>
+servers:
+  web:
+    hosts:
+      - <%= ENV["CMS_DEPLOY_HOST_IP"] || (own && ENV.fetch("BOX_HOST").split("@").last) || ENV.fetch("DEPLOY_HOST") %>
+<% unless own %>
+    options:
+      network: db_net
+<% end %>
+
+proxy:
+  host: <%= ENV.fetch("DEPLOY_HOST") %>
+  healthcheck:
+    path: /health
+
+env:
+  clear:
+    APP_ENV: prod
+    DEPLOY_HOST: <%= ENV.fetch("DEPLOY_HOST") %>
+    OTEL_SERVICE_NAME: __app__-prod-web
+<% if own %>
+    OTEL_TRACES_EXPORTER: none
+<% else %>
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://cms-otel-collector:4318
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+<% end %>
+<% if own %>
+
+# Your server's own Postgres, <service>-postgres on kamal's network and
+# reachable from nowhere else. DATABASE_URL names it.
+accessories:
+  postgres:
+    image: postgres:17
+    host: <%= ENV.fetch("BOX_HOST").split("@").last %>
+    env:
+      clear:
+        POSTGRES_USER: <%= ENV.fetch("POSTGRES_USER") %>
+        POSTGRES_DB: <%= ENV.fetch("POSTGRES_DB") %>
+      secret:
+        - POSTGRES_PASSWORD
+    directories:
+      - data:/var/lib/postgresql/data
+<% end %>
