@@ -18,7 +18,9 @@ defmodule Workflow.Application do
     # erl puts the release's own erts/bin first on PATH; children must use the project's.
     System.put_env(
       "PATH",
-      without_release_erts(System.get_env("PATH", ""), System.get_env("BINDIR"))
+      System.get_env("PATH", "")
+      |> without_release_erts(System.get_env("BINDIR"))
+      |> with_cargo(System.get_env("CARGO_HOME") || Path.expand("~/.cargo"))
     )
 
     check_path(System.get_env("PATH", ""))
@@ -36,6 +38,19 @@ defmodule Workflow.Application do
         Logger.error(message)
         {:error, message}
     end
+  end
+
+  @doc """
+  `path` with `cargo_home`'s `bin` first, when that folder is there and `path`
+  lacks it: rustup's tools live there, and a service's PATH has no such entry.
+  Seen in the first Dioxus drill (2026-12-08): an agent's shell had no cargo.
+  """
+  def with_cargo(path, cargo_home) do
+    bin = Path.join(cargo_home, "bin")
+
+    if File.dir?(bin) and bin not in String.split(path, ":"),
+      do: bin <> ":" <> path,
+      else: path
   end
 
   @needed [

@@ -34,4 +34,16 @@ defmodule Workflow.ApplicationTest do
 
     assert Workflow.Application.without_release_erts("/usr/bin", nil) == "/usr/bin"
   end
+
+  @tag :tmp_dir
+  test "the cargo folder's bin goes first on PATH when it is there and not yet on it", %{
+    tmp_dir: dir
+  } do
+    bin = Path.join(dir, "bin")
+    assert Workflow.Application.with_cargo("/usr/bin", dir) == "/usr/bin"
+
+    File.mkdir_p!(bin)
+    assert Workflow.Application.with_cargo("/usr/bin", dir) == bin <> ":/usr/bin"
+    assert Workflow.Application.with_cargo("/usr/bin:" <> bin, dir) == "/usr/bin:" <> bin
+  end
 end
