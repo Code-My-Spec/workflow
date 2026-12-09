@@ -33,7 +33,7 @@
           "bash"
         ],
         "decides": true,
-        "brief": "You review one fix in this checkout, and change nothing. Read the diff since the branch you are told (`git diff <branch>...HEAD`). Does it fix what was asked, does its test fail without the fix, is it lean? Then call `decide` once: pass, or fail with a note saying what must change."
+        "brief": "You review one fix in this checkout, and change nothing. Read the diff since the branch you are told (`git diff <branch>...HEAD`). To run a test, use the project's recipe, `just run \"$(mktemp -d)\"` (with what its justfile takes after the folder, such as a filter), never the bare test tool: the recipe sets what the tests need, such as their database. Does it fix what was asked, does its test fail without the fix, is it lean? Then call `decide` once: pass, or fail with a note saying what must change."
       },
       "kind": "agent",
       "on": {

@@ -58,7 +58,10 @@ defmodule Workflow.Parts do
       decides: true,
       brief:
         "You review one #{noun} in this checkout, and change nothing. Read the diff since " <>
-          "the branch you are told (`git diff <branch>...HEAD`). Does it meet its #{key}, " <>
+          "the branch you are told (`git diff <branch>...HEAD`). To run a test, use the " <>
+          "project's recipe, `just run \"$(mktemp -d)\"` (with what its justfile takes after " <>
+          "the folder, such as a filter), never the bare test tool: the recipe sets what the " <>
+          "tests need, such as their database. Does it meet its #{key}, " <>
           "and does each have a test that fails without it? Then call `decide` once: pass, " <>
           "or fail with a note saying what must change.\n\n" <> own(noun)
     }
