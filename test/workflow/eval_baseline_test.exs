@@ -119,6 +119,17 @@ defmodule Workflow.Eval.BaselineTest do
     assert printed =~ "| shop | issue | 2 | 1 | 0 | 0 | 1 | 2 | 2 | 2 | 1/2 | 1 | 1/2 | - | - |"
   end
 
+  test "a triage work, whose workflow promotes nothing, landed once its step passed" do
+    tree = String.duplicate("a", 40)
+    passed = %{"work" => %{"kind" => "triage"}, tree => %{"triage" => %{"status" => "pass"}}}
+    running = %{"work" => %{"kind" => "triage"}, tree => %{"by" => %{"step" => "triage"}}}
+    reviewed = %{"work" => %{"kind" => "issue"}, tree => %{"review" => %{"status" => "pass"}}}
+
+    assert Workflow.Eval.Baseline.outcome(passed) == "landed"
+    assert Workflow.Eval.Baseline.outcome(running) == "open"
+    assert Workflow.Eval.Baseline.outcome(reviewed) == "open"
+  end
+
   test "a work with no conversation file has no transcript", %{tmp_dir: dir} do
     repo = repo(dir)
     results(repo, "w1", %{"work" => %{"kind" => "issue"}, @a => by("2026-03-01T09:00:00Z")})

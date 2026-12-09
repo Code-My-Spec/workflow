@@ -127,14 +127,27 @@ defmodule Workflow.Eval.Baseline do
     |> Enum.min(fn -> nil end)
   end
 
+  # A workflow that promotes nothing (triage, groom) is finished when its last step passed.
+  defp finished_without_promote?(work) do
+    with {:ok, %{steps: steps}} <- Workflow.Workflows.load(get_in(work, ["work", "kind"]) || ""),
+         false <- Enum.any?(steps, &(&1[:name] == "promote")),
+         %{name: last} <- List.last(steps) do
+      Enum.any?(trees(work), &match?(%{^last => %{"status" => "pass"}}, &1))
+    else
+      _promotes_or_unknown -> false
+    end
+  end
+
   @doc """
-  How a work ended, one of `landed` (some promote promoted), `cancelled`,
+  How a work ended, one of `landed` (some promote promoted; or, in a workflow
+  with no promote step such as triage, its last step passed), `cancelled`,
   `stopped` or `open`, in that order: a work cancelled after landing landed.
   """
   @spec outcome(map()) :: String.t()
   def outcome(work) do
     cond do
       Enum.any?(trees(work), &match?(%{"promote" => %{"status" => "promoted"}}, &1)) -> "landed"
+      finished_without_promote?(work) -> "landed"
       Map.has_key?(work, "cancelled") -> "cancelled"
       Map.has_key?(work, "stopped") -> "stopped"
       true -> "open"
