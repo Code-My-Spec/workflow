@@ -699,6 +699,50 @@ defmodule Workflow.RunTest do
   defp stopped(dir),
     do: (Path.join([dir, "workflow", "i1.json"]) |> File.read!() |> Jason.decode!())["stopped"]
 
+  test "a check that failed, after a turn that changed nothing, is run again once before its coder is sent back again",
+       %{tmp_dir: dir} do
+    works_dir(dir)
+    # Its checks pass, but the first certify fails, as one does under load.
+    work = checkout(dir, 1, 0) |> Map.put("agent", %{"provider" => "claude-code"})
+    test = self()
+    {:ok, certifies} = Agent.start_link(fn -> 0 end)
+    cmd = Application.get_env(:workflow, :cmd)
+
+    Application.put_env(:workflow, :cmd, fn
+      "just", ["certify" | _] = args, opts ->
+        if Agent.get_and_update(certifies, &{&1, &1 + 1}) == 0,
+          do: {"a walk timed out", 1},
+          else: cmd.("just", args, opts)
+
+      command, args, opts ->
+        cmd.(command, args, opts)
+    end)
+
+    Application.put_env(:workflow, :agents_run, fn
+      %{name: "review"}, _work ->
+        send(test, {:ran, "review"})
+        {%{"status" => "pass"}, nil}
+
+      step, _work ->
+        send(test, {:ran, step.name})
+        {%{}, nil}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
+
+    capture_log(fn ->
+      assert {%{name: "certify"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    # One send-back, which changed nothing; certify again, passing, and on to review.
+    assert_received {:ran, "fix"}
+    assert_received {:ran, "review"}
+    refute_received {:ran, "fix"}
+    assert Agent.get(certifies, & &1) == 2
+    assert stopped(dir) == nil
+  end
+
   test "bounces: a coder flipping between two trees, each sent back by a failed certify, waits on its owner after three send-backs back at a tree already sent back",
        %{tmp_dir: dir} do
     file = Path.join(works_dir(dir), "i1.json")

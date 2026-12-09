@@ -604,6 +604,27 @@ defmodule Workflow.Checkout do
     Workflow.Report.recorded(root, id)
   end
 
+  @doc """
+  Forgets each of `steps` that failed at the checkout's tree as it stands now,
+  so it is run there again; once a tree, and the names forgotten are the answer.
+  Seen in the first Dioxus drill (2026-12-09): a run that failed under load was
+  kept as the tree's result, its coder could not make it fail and changed
+  nothing, and the same result sent it back until it waited on its owner.
+  """
+  @spec retry(String.t(), String.t(), [String.t()]) :: [String.t()]
+  def retry(root, id, steps) do
+    with {:ok, head} <- git(root, ~w(rev-parse HEAD^{tree})),
+         %{} = at <- update(root, id, & &1)[head],
+         false <- Map.has_key?(at, "retried"),
+         [_ | _] = failed <-
+           Enum.filter(steps, &match?(%{"status" => "failed"}, at[&1])) do
+      update(root, id, &Map.put(&1, head, at |> Map.drop(failed) |> Map.put("retried", failed)))
+      failed
+    else
+      _none -> []
+    end
+  end
+
   @doc "The commit the checkout is at, or nil where it has none."
   @spec commit(String.t()) :: String.t() | nil
   def commit(root) do
@@ -1219,6 +1240,10 @@ defmodule Workflow.Checkout do
   # Seen in the auction drill (2026-12-07): a recipe that keeps its results in
   # its folder printed only `just`'s own last line, and the coder was told
   # "recipe `run` failed" with no test named. The folder is said, so it is read.
+  #
+  # Seen in the first Dioxus drill (2026-12-09): the end of what a run printed
+  # named the failing test and not its error, which was further up. What the
+  # note cuts off is kept whole in the folder, and said.
   defp failure(output, target) do
     left =
       case File.ls(target) do
@@ -1230,7 +1255,20 @@ defmodule Workflow.Checkout do
           ""
       end
 
-    note(output) <> left
+    whole = String.replace_invalid(output)
+    said = note(output)
+
+    cut =
+      if said != whole do
+        File.write!(Path.join(target, "output.log"), whole)
+
+        "\n\nThat is only the end of what it printed. All of it is in " <>
+          "#{target}/output.log: read the failing tests' errors there."
+      else
+        ""
+      end
+
+    said <> cut <> left
   end
 
   # What a recipe the loop runs is given: the call's own `env`, and the plugin's

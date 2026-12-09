@@ -257,6 +257,38 @@ defmodule Workflow.CheckoutTest do
     assert_received {:just, "certify", ^run, "/root/proj"}
   end
 
+  test "a failed recipe's output the note cuts off is kept whole in its folder, and the note says where",
+       %{tmp_dir: dir} do
+    fake(dir, "t1", 1)
+    cmd = Application.get_env(:workflow, :cmd)
+    long = "the error\n" <> String.duplicate("x", 5000)
+
+    Application.put_env(:workflow, :cmd, fn
+      "just", _args, _opts -> {long, 1}
+      command, args, opts -> cmd.(command, args, opts)
+    end)
+
+    assert %{"status" => "failed", "note" => note, "dir" => run} =
+             Checkout.test("/root", nil, "i1")
+
+    refute note =~ "the error"
+    assert note =~ Path.join(run, "output.log")
+    assert File.read!(Path.join(run, "output.log")) == long
+  end
+
+  test "a check that failed at the tree is forgotten, to be run there again, once a tree",
+       %{tmp_dir: dir} do
+    fake(dir, "t1", 1)
+    Checkout.record("/root", "i1", "run", %{"status" => "failed"})
+    Checkout.record("/root", "i1", "by", %{"step" => "work"})
+
+    assert Checkout.retry("/root", "i1", ["run", "certify"]) == ["run"]
+    assert Checkout.retry("/root", "i1", ["run", "certify"]) == []
+
+    Checkout.record("/root", "i1", "run", %{"status" => "failed"})
+    assert Checkout.retry("/root", "i1", ["run", "certify"]) == []
+  end
+
   test "push-to-dev: criterion 1", %{tmp_dir: dir} do
     git = fn cwd, args ->
       {out, 0} = System.cmd("git", args, cd: cwd, stderr_to_stdout: true)

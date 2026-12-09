@@ -1075,7 +1075,7 @@ defmodule Workflow.Run do
     # Seen live: a reviewer's check run left untracked logs, and the work sat on
     # promote saying no reason. A dirty system step after a turn is taken as
     # `system/1` takes it: to the coder, else stopped saying what git says.
-    case uncommitted(step, root, id) || to_coder(step(work), work) do
+    case uncommitted(step, root, id) || to_coder(step(retried(work)), work) do
       # An agent's step again: an agent that moved nothing is told so, not left
       # sitting on it; `@bounces` bounds how often.
       %{agent: _} = next ->
@@ -1089,7 +1089,24 @@ defmodule Workflow.Run do
     end
   end
 
-  # Left on an event, kept in flight with its copy, so the event finds it; else
+  # A check of the loop's own that failed at the tree the turn left is run there
+  # once more before its agent is sent back again (`Workflow.Checkout.retry/3`):
+  # an agent that changed nothing may have found nothing to change.
+  defp retried(%{"id" => id, "root" => root} = work) do
+    case Checkout.retry(root, id, ["run", "certify"]) do
+      [] ->
+        work
+
+      steps ->
+        Logger.info(
+          "[Workflow #{id}] #{Enum.join(steps, ", ")} failed at this tree: run again once"
+        )
+
+        say(work, "#{Enum.join(steps, ", ")} failed at this tree and is run again once")
+        work
+    end
+  end
+
   # landed, waiting on its owner or done.
   # An agent's conversation is not kept while the work waits on the world.
   # Parked: it holds no slot while it waits, so one waiting for a slot takes it.
