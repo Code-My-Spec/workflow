@@ -699,6 +699,48 @@ defmodule Workflow.RunTest do
   defp stopped(dir),
     do: (Path.join([dir, "workflow", "i1.json"]) |> File.read!() |> Jason.decode!())["stopped"]
 
+  test "a task its coder passes with nothing to change, saying what it checked, is certified and ends done with no review, merge or ci; one passed saying nothing is sent back",
+       %{tmp_dir: dir} do
+    file = Path.join(works_dir(dir), "i1.json")
+
+    work =
+      checkout(dir, 0, 0)
+      |> Map.merge(%{"kind" => "task", "agent" => %{"provider" => "claude-code"}})
+
+    test = self()
+
+    Application.put_env(:workflow, :agents_run, fn step, _work ->
+      send(test, {:ran, step.name})
+
+      {%{"status" => "pass", "note" => "All 64 tests pass five times over; nothing to change."},
+       nil}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :agents_run) end)
+
+    capture_log(fn ->
+      assert {%{name: "work"}, "started"} = Workflow.Run.start(work)
+      settled()
+    end)
+
+    assert_received {:ran, "work"}
+    refute_received {:ran, _}
+    assert_received {"just", ["certify" | _]}
+    refute_received {"git", ["push" | _]}
+    assert stopped(dir) == nil
+    refute File.exists?(file)
+
+    # A pass that says nothing is no report: the task is still its coder's.
+    snapshot = %{
+      commits: 0,
+      head: "t0",
+      main: "trunk",
+      results: %{"t0" => %{"work" => %{"status" => "pass"}}}
+    }
+
+    assert %{name: "work"} = Workflow.current(Workflow.Run.template("task"), snapshot)
+  end
+
   test "a check that failed, after a turn that changed nothing, is run again once before its coder is sent back again",
        %{tmp_dir: dir} do
     works_dir(dir)

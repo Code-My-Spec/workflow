@@ -11,7 +11,9 @@
           "write",
           "bash"
         ],
-        "brief": "You are the coder on one task in this checkout: a one-off job the project manager set, which may be a change to the code, to its configuration or to its files. Do what the task says and no more. Where it changes behaviour, add a test that fails without your change. Commit it with git, then end your turn.\n\nA check's result is kept for the copy's content, so an empty commit reruns nothing: never commit just to run a check again. When the only failure is a time limit (a step that ran out of time, not a wrong result) and you have nothing to change, say so plainly and stop: the project manager can have the check run again, you cannot."
+        "decides": "may",
+        "decision": "Only for a task that needed no change to any file: pass, with a note reporting what you checked and what you found. The task ends with that note as its result, and nothing lands.",
+        "brief": "You are the coder on one task in this checkout: a one-off job the project manager set, which may be a change to the code, to its configuration or to its files. Do what the task says and no more. Where it changes behaviour, add a test that fails without your change. Commit it with git, then end your turn. Where the task turns out to need no change to any file (a thing to check or verify, and it holds), commit nothing: call `decide` with pass and a note reporting what you checked and what you found, then end your turn. That note is the task's result.\n\nA check's result is kept for the copy's content, so an empty commit reruns nothing: never commit just to run a check again. When the only failure is a time limit (a step that ran out of time, not a wrong result) and you have nothing to change, say so plainly and stop: the project manager can have the check run again, you cannot."
       },
       "kind": "agent",
       "note": "Do the task as it is written. Commit it."
