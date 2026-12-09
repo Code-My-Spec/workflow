@@ -257,20 +257,30 @@ defmodule Workflow.Support do
       {:ok, provider} ->
         {kept, session, _shown} = Manager.remembered(file(project, thread))
         alloy_run = Application.get_env(:workflow, :alloy_run, &Alloy.run/2)
+        tools = tools(manager, project, thread, message)
+        system = @brief <> notes_brief(notes(project))
+        text = prompt(message, kept == [])
+        # Every turn is kept beside the manager's, one file for all threads: the evals read it.
+        conversation = Workflow.Conversation.path(repo, "support")
+        who = %{work: thread, step: nil, role: :support}
+        Workflow.Conversation.begun(conversation, who, system, tools)
+        Workflow.Conversation.append(conversation, who, :prompt, text)
 
         result =
           alloy_run.(
-            prompt(message, kept == []),
+            text,
             [
               messages: kept,
               provider: Agents.resume(provider, session),
-              tools: tools(manager, project, thread, message),
+              tools: tools,
               working_directory: repo,
-              system_prompt: @brief <> notes_brief(notes(project)),
+              system_prompt: system,
               max_retries: 0,
               max_turns: 200
             ] ++ Manager.window(provider)
           )
+
+        Workflow.Conversation.ended(conversation, who, length(kept), result)
 
         case result do
           {:ok, ran} ->

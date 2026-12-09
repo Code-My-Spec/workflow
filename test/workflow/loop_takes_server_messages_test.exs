@@ -148,6 +148,28 @@ defmodule Workflow.LoopTakesServerMessagesTest do
     assert socket.joins[@topic].params == %{"messages" => true}
   end
 
+  test "support's turn is kept in the repository's conversations, under its thread",
+       %{repo: repo} do
+    {_, 0} = System.cmd("git", ["init", "-q"], cd: repo)
+    server_line()
+    ledger([])
+    support_run()
+
+    Messages.received(message("m1", "x1", "The promote is refused."))
+    assert_received {:support, _prompt, _opts}
+
+    lines =
+      repo
+      |> Workflow.Conversation.path("support")
+      |> File.stream!()
+      |> Enum.map(&Jason.decode!/1)
+
+    assert ["system", "prompt" | _] = Enum.map(lines, & &1["event"])
+    assert List.last(lines)["event"] == "closing"
+    assert Enum.all?(lines, &(&1["role"] == "support" and &1["work"] == "t-x1"))
+    assert Enum.at(lines, 1)["payload"] =~ "The promote is refused."
+  end
+
   test "a message to support starts its thread's conversation, and a reply on the thread resumes it",
        %{repo: repo} do
     server_line()
