@@ -20,6 +20,11 @@ defmodule Workflow.Journey do
   @key :stages
   @noun "journey"
 
+  @make_demo "A journey goes to its owner only with a demo: add or fix the justfile's " <>
+               "`demo` recipe so that `just demo <dir>` walks this journey once in a real " <>
+               "browser, from the start, and saves a screenshot of the page each stage ends " <>
+               "on into `<dir>`. Commit it with the work."
+
   @impl true
   def steps, do: Workflow.Workflows.steps!(@noun)
 
@@ -64,6 +69,22 @@ defmodule Workflow.Journey do
         if snapshot[:approved],
           do: :done,
           else: %{note: "Waiting on the owner's decision on the demo. " <> demo(snapshot)}
+    end
+  end
+
+  # A journey reaches its owner only with a demo to see (John, 2026-12-10). Seen
+  # live: a project with no `demo` recipe sent a journey to approve with nothing
+  # to click through. With no recipe, or one that left nothing, the coder makes one.
+  defp walk(%{name: "demo"} = step, snapshot) do
+    case {Parts.found(snapshot, "demo"), snapshot[:demo_files] || []} do
+      {%{"status" => "none"}, _files} ->
+        {:to, "work", %{note: "The project has no `demo` recipe. " <> @make_demo}}
+
+      {%{"status" => "passed", "dir" => dir}, []} ->
+        {:to, "work", %{note: "`just demo` left nothing in `#{dir}`. " <> @make_demo}}
+
+      _other ->
+        Parts.status(step, snapshot, @word, @key, @noun)
     end
   end
 
@@ -116,21 +137,9 @@ defmodule Workflow.Journey do
     do:
       dir |> Path.join("**/*") |> Path.wildcard() |> Enum.filter(&File.regular?/1) |> Enum.sort()
 
-  # Where the owner sees the demo: what `just demo` left, or, with nothing left to
-  # see (no recipe, or a recipe that left nothing), the checkout and its branch.
-  defp demo(snapshot) do
-    case {Parts.found(snapshot, "demo"), snapshot[:demo_files] || []} do
-      {%{"status" => "none"}, _files} ->
-        "The project has no `demo` recipe, so none was made: " <> checkout(snapshot)
-
-      {found, []} ->
-        "`just demo` left nothing in `#{found["dir"]}`: " <> checkout(snapshot)
-
-      {_found, files} ->
-        "`just demo` left: " <> Enum.map_join(files, ", ", &"`#{&1}`") <> "."
-    end
-  end
-
-  defp checkout(snapshot),
-    do: "the work is in `#{snapshot[:checkout]}`, on branch `journey/#{snapshot.id}`."
+  # Where the owner sees the demo: what `just demo` left (`walk/2` sends a work
+  # whose demo left nothing back to its coder).
+  defp demo(snapshot),
+    do:
+      "`just demo` left: " <> Enum.map_join(snapshot[:demo_files] || [], ", ", &"`#{&1}`") <> "."
 end

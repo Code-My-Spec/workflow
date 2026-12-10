@@ -1182,7 +1182,8 @@ defmodule Workflow.Checkout do
   analysis directory, the way certify is run, with the evidence context
   `demo/<work id>`: the evidence it leaves (its screenshots) is sent up as
   certify's is. A project with no `demo` recipe has no demo:
-  `%{"status" => "none"}`, not a failure.
+  `%{"status" => "none"}`, which sends a journey back to its coder to make one
+  (`Workflow.Journey`).
   """
   @spec demo(String.t(), String.t() | nil, String.t()) :: map()
   def demo(root, dir, id) do

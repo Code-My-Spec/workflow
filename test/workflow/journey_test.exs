@@ -12,7 +12,8 @@ defmodule Workflow.JourneyTest do
       main: "trunk",
       stages: stages,
       named: named,
-      results: %{"h" => found}
+      results: %{"h" => found},
+      demo_files: ["/a/demo/1.png"]
     })
   end
 
@@ -113,7 +114,7 @@ defmodule Workflow.JourneyTest do
     assert note =~ "demo"
   end
 
-  test "journey-demo-can-be-seen: criterion 1 - a demo that left nothing to see points the owner at the checkout and its branch" do
+  test "journey-demo-can-be-seen: criterion 1 - a demo that left nothing to see goes back to the coder, not to the owner" do
     found = %{
       "run" => %{"status" => "passed"},
       "certify" => %{"status" => "passed"},
@@ -121,20 +122,25 @@ defmodule Workflow.JourneyTest do
       "demo" => %{"status" => "passed", "dir" => "/a/analysis/h/demo"}
     }
 
-    assert %{name: "approve", actor: :owner, note: note} =
-             Workflow.current(Journey, %{
-               id: "j1",
-               head: "h",
-               main: "trunk",
-               stages: ["the user signs up"],
-               named: [1],
-               results: %{"h" => found},
-               checkout: "/a/checkout",
-               demo_files: []
-             })
+    snapshot = %{
+      id: "j1",
+      head: "h",
+      main: "trunk",
+      stages: ["the user signs up"],
+      named: [1],
+      results: %{"h" => found},
+      demo_files: []
+    }
 
-    assert note =~ "`/a/checkout`"
-    assert note =~ "branch `journey/j1`"
+    assert %{name: "work", actor: :coder, note: note} = Workflow.current(Journey, snapshot)
+    assert note =~ "left nothing in `/a/analysis/h/demo`"
+
+    shot = "/a/analysis/h/demo/1.png"
+
+    assert %{name: "approve", actor: :owner, note: note} =
+             Workflow.current(Journey, %{snapshot | demo_files: [shot]})
+
+    assert note =~ "`#{shot}`"
   end
 
   test "the owner approves the demo, and the journey moves on to promote" do

@@ -121,6 +121,12 @@ defmodule Workflow.RunTest do
         {"git", ["commit" | _]} ->
           {"", 0}
 
+        # A demo leaves a screenshot, so a journey has one to show its owner.
+        {"just", ["demo", demo_dir]} ->
+          File.mkdir_p!(demo_dir)
+          File.write!(Path.join(demo_dir, "1.png"), "")
+          {"", 0}
+
         {"just", _} ->
           {"3 tests, 1 failure", checks}
 
@@ -1508,8 +1514,8 @@ defmodule Workflow.RunTest do
     stand_in = Application.get_env(:workflow, :cmd)
 
     Application.put_env(:workflow, :cmd, fn command, args, opts ->
-      answer = stand_in.(command, args, opts)
-      demo.(command, args) || answer
+      # The stand-in still sees the call (its messages), unless the demo answers.
+      demo.(command, args) || stand_in.(command, args, opts)
     end)
 
     work
@@ -1549,7 +1555,7 @@ defmodule Workflow.RunTest do
     assert note =~ "`#{Path.join([demo_dir, "shots", "1.png"])}`"
   end
 
-  test "journey-demo-can-be-seen: point 3 - a project with no demo recipe is no failure, and the note names the checkout and its branch",
+  test "journey-demo-can-be-seen: point 3 - a project with no demo recipe sends the journey back to its coder to make one, never to its owner",
        %{tmp_dir: dir} do
     work =
       demo_journey(dir, fn
@@ -1557,11 +1563,22 @@ defmodule Workflow.RunTest do
         _command, _args -> nil
       end)
 
-    assert %{name: "approve", note: note} = Workflow.Run.step(work)
+    assert %{name: "work", actor: :coder, note: note} = Workflow.Run.step(work)
     refute_received {"just", ["demo" | _]}
     assert note =~ "no `demo` recipe"
-    assert note =~ "`#{Path.join(dir, "workflow")}`"
-    assert note =~ "branch `journey/i1`"
+    assert note =~ "`just demo <dir>`"
+  end
+
+  test "a demo recipe that leaves nothing sends the journey back to its coder, never to its owner",
+       %{tmp_dir: dir} do
+    work =
+      demo_journey(dir, fn
+        "just", ["demo", _dir] -> {"", 0}
+        _command, _args -> nil
+      end)
+
+    assert %{name: "work", actor: :coder, note: note} = Workflow.Run.step(work)
+    assert note =~ "`just demo` left nothing"
   end
 
   test "journey-demo-can-be-seen: point 4 - a failing demo recipe sends the work back to the coder with its output",
