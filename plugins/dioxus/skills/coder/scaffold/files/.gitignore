@@ -1,0 +1,9 @@
+/target
+.DS_Store
+**/*.rs.bk
+# Evidence the loop and CI collect
+.code_my_spec/evidence/
+# The journeys' walks
+browser/node_modules/
+browser/test-results/
+.walk-server-*.log
