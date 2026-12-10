@@ -1,0 +1,66 @@
+# The CI recipes (static, certify, ci, retry, journey-coverage) come from
+# client_utils' priv/ci.just; a recipe here of the same name replaces the
+# shared one. They exist once `mix deps.get` has run, so no recipe here
+# interpolates the shared variables (`evidence`, `migration_versions`): `static`
+# finds the scripts when it runs, and the file parses before deps.get, for
+# `just copy-setup` to fetch them.
+set allow-duplicate-recipes
+import? 'deps/client_utils/priv/ci.just'
+
+# List available recipes
+default:
+    @just --list
+
+# Run the app
+server:
+    iex -S mix phx.server
+
+# The loop runs this once in a work copy it has just cut, before any step: the
+# deps, then the copy's test database, created and migrated the Ash way
+# (`ash.setup` also runs tenant migrations and each extension's own setup).
+copy-setup:
+    mix deps.get
+    MIX_ENV=test mix ash.setup
+
+# The loop runs this after QA writes a test, and reads the SARIF files left in
+# dir: every suite, as client_utils' loop.just `run` does. The spex load the
+# built front end. The journeys are tagged `journey` and excluded from a plain
+# `mix test`, so they run here with `--include journey`, in file order: without
+# it a failing stage is skipped and a journey work reads as a pass.
+run dir:
+    env MIX_ENV=test mix client_utils.sarif "{{dir}}/exunit.sarif" -- mix test
+    if ls test/journeys/*_test.exs >/dev/null 2>&1; then env MIX_ENV=test mix client_utils.sarif "{{dir}}/journeys.sarif" -- mix test --seed 0 --include journey test/journeys; fi
+    if grep -qs '"assets.build"' mix.exs; then env MIX_ENV=test mix assets.build; fi
+    env MIX_ENV=test mix client_utils.sarif "{{dir}}/spex.sarif" -- mix spex
+
+# The loop runs this in a work copy before removing it. Nothing to take down:
+# every copy shares one test database (config/test.exs), so do not drop it.
+copy-teardown:
+    @true
+
+# The shared static checks, and one more for Ash: `mix ash.codegen --check`
+# fails when a resource changed and its migration or snapshot was not
+# generated. `certify` and `ci` (ci.just) both run this recipe.
+#
+# Migration versions, format, compile, ash codegen and credo, each as SARIF evidence.
+static *_loop_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export EVIDENCE_CORRELATION="${EVIDENCE_CORRELATION:-$(uuidgen | tr 'A-Z' 'a-z')}"
+    utils={{quote(env("MIX_DEPS_PATH", justfile_directory() / "deps") / "client_utils/priv")}}
+    evidence=(elixir "$utils/evidence.exs")
+    "${evidence[@]}" run migration-versions -- sh "$utils/migration_versions.sh"
+    MIX_ENV=test "${evidence[@]}" run format -- mix format --check-formatted
+    MIX_ENV=test "${evidence[@]}" run compiler -- mix compile --warnings-as-errors
+    MIX_ENV=test "${evidence[@]}" run ash-codegen -- mix ash.codegen --check
+    MIX_ENV=test "${evidence[@]}" stamp credo .code_my_spec/evidence/credo.out -- mix credo --strict --format sarif
+
+# CI calls this in a clean checkout, where the shared recipes are not there yet:
+# the deps, then the shared `ci` (ci.just), which comes back here for `static`.
+ci *args:
+    mix deps.get
+    MIX_DEPS_PATH="{{justfile_directory()}}/deps" just --justfile deps/client_utils/priv/ci.just --working-directory . ci {{args}}
+
+# The journeys on the LiveView driver: fast, no browser, no listener.
+journeys *args:
+    MIX_ENV=test mix test --seed 0 --include journey test/journeys {{args}}
