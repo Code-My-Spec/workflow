@@ -48,7 +48,12 @@ defmodule Workflow.Write do
   @spec refused(String.t() | map()) :: String.t() | nil
   def refused("" <> content), do: content |> StoryFile.read() |> refused()
 
+  # A story with no rules yet (a stub) is saved with no `rules:` line at all,
+  # so a file without one reads as having none. Seen live: a product manager
+  # could not land the stub stories this tool had itself just saved (2026-12-10).
   def refused(story) do
+    story = Map.put_new(story, "rules", [])
+
     if is_list(story["rules"]) and story["title"] not in [nil, ""],
       do: StoryFile.enforce_refused(story) || keys_refused(story),
       else: "Refused: a story file has a `title:` and `rules:`, each rule with scenarios."

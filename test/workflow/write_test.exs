@@ -18,8 +18,6 @@ defmodule Workflow.WriteTest do
     assert refused =~ "scenario 1 of rule 1"
     refute File.exists?(Path.join(dir, path))
 
-    assert {:error, _no_rules} = write(dir, path, "title: T\n")
-
     assert {:ok, _said} = write(dir, path, story <> "        enforce: false\n")
     saved = Workflow.StoryFile.read(File.read!(Path.join(dir, path)))
 
@@ -29,6 +27,22 @@ defmodule Workflow.WriteTest do
     assert %{"id" => <<_::binary-size(8)>>, "enforce" => "false", "happy_path" => "works"} = s
 
     assert {:ok, _said} = write(dir, "notes.yml", "anything")
+  end
+
+  test "a story with no rules yet is saved, and what is saved is not refused when it lands",
+       %{tmp_dir: dir} do
+    for {name, story} <- [{"empty", "title: T\nrules: []\n"}, {"none", "title: T\n"}] do
+      path = ".code_my_spec/stories/#{name}.yml"
+
+      assert {:ok, _said} = write(dir, path, story)
+      saved = File.read!(Path.join(dir, path))
+
+      # The saved file has no `rules:` line, and the landing check reads it as none.
+      refute saved =~ "rules"
+      assert Workflow.Write.refused(saved) == nil
+    end
+
+    assert {:error, _no_title} = write(dir, ".code_my_spec/stories/untitled.yml", "rules: []\n")
   end
 
   test "a story file whose scenario puts its words under any key but happy_path or failure_path is refused",
