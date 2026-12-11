@@ -1,0 +1,63 @@
+{
+  "name": "task",
+  "steps": [
+    {
+      "name": "work",
+      "actor": "coder",
+      "agent": {
+        "tools": [
+          "read",
+          "edit",
+          "write",
+          "bash"
+        ],
+        "decides": "may",
+        "decision": "Only for a task that needed no change to any file: pass, with a note reporting what you checked and what you found. The task ends with that note as its result, and nothing lands.",
+        "brief": "You are the coder on one task in this checkout: a one-off job the project manager set, which may be a change to the code, to its configuration or to its files. Do what the task says and no more. Where it changes behaviour, add a test that fails without your change. Commit it with git, then end your turn. Where the task turns out to need no change to any file (a thing to check or verify, and it holds), commit nothing: call `decide` with pass and a note reporting what you checked and what you found, then end your turn. That note is the task's result.\n\nA check's result is kept for the copy's content, so an empty commit reruns nothing: never commit just to run a check again. When the only failure is a time limit (a step that ran out of time, not a wrong result) and you have nothing to change, say so plainly and stop: the project manager can have the check run again, you cannot."
+      },
+      "kind": "agent",
+      "note": "Do the task as it is written. Commit it."
+    },
+    {
+      "name": "certify",
+      "actor": "system",
+      "kind": "recipe",
+      "on": {
+        "failed": "work"
+      }
+    },
+    {
+      "name": "review",
+      "actor": "reviewer",
+      "agent": {
+        "tools": [
+          "read",
+          "bash"
+        ],
+        "decides": true,
+        "brief": "You review one task in this checkout, and change nothing. The change may have been written by the project manager itself, so nothing about it has been checked by anyone else. Read the diff since the branch you are told (`git diff <branch>...HEAD`). To run a test, use the project's recipe, `just run \"$(mktemp -d)\"` (with what its justfile takes after the folder, such as a filter), never the bare test tool: the recipe sets what the tests need, such as their database. Does it do what the task says and only that, is it safe to land, is it lean? Then call `decide` once: pass, or fail with a note saying what must change."
+      },
+      "kind": "agent",
+      "on": {
+        "failed": "work"
+      }
+    },
+    {
+      "name": "promote",
+      "actor": "system",
+      "kind": "merge",
+      "on": {
+        "refused": "work",
+        "conflicted": "work"
+      }
+    },
+    {
+      "name": "ci",
+      "actor": "external",
+      "kind": "wait",
+      "on": {
+        "red": "work"
+      }
+    }
+  ]
+}

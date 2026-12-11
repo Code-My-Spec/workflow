@@ -1,0 +1,13 @@
+# The test boundary and its guards: a reviewer is shown every change to them.
+# One per line. A path is that file or everything under that folder; a line
+# starting with * is any path that ends with the rest.
+Cargo.toml
+rust-toolchain.toml
+rustfmt.toml
+clippy.toml
+deny.toml
+.cargo/config.toml
+.config/nextest.toml
+tests/common
+*/Cargo.toml
+*/tests/common
