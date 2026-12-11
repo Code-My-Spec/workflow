@@ -676,6 +676,9 @@ defmodule Workflow.CheckoutTest do
       "git", ["rev-parse", "HEAD^{tree}"], _opts ->
         {"t1\n", 0}
 
+      "git", ["rev-parse", "HEAD"], _opts ->
+        {"c1\n", 0}
+
       "git", ["merge" | _], _opts ->
         {"Already up to date.", 0}
 
@@ -752,6 +755,64 @@ defmodule Workflow.CheckoutTest do
     assert_received {:put, "https://up.example/g1/shot.png", _put}
     assert_received {:push, "uploaded", %{"project_id" => "p1", "guids" => ["g1"]}}
     refute File.exists?(Path.join(evidence, "g1"))
+  end
+
+  test "the screenshots a demo leaves in its folder go up as the work's slides, under a run of demo/<work id>",
+       %{tmp_dir: dir} do
+    test = self()
+    project = Path.join(dir, "copy")
+    File.mkdir_p!(project)
+    server_line(true)
+    puts_to_test()
+
+    Application.put_env(:workflow, :cmd, fn
+      "git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], _opts ->
+        {dir <> "\n", 0}
+
+      "git", ["rev-parse", "HEAD^{tree}"], _opts ->
+        {"aaaa111\n", 0}
+
+      "git", ["rev-parse", "HEAD"], _opts ->
+        {"bbbb222\n", 0}
+
+      "just", ["--show", "demo"], _opts ->
+        {"", 0}
+
+      "just", ["demo", shots], _opts ->
+        File.mkdir_p!(shots)
+        File.write!(Path.join(shots, "1-log-in.png"), "one")
+        File.write!(Path.join(shots, "2-ask.png"), "two")
+        send(test, :walked)
+        {"", 0}
+    end)
+
+    on_exit(fn -> Application.delete_env(:workflow, :cmd) end)
+
+    assert %{"status" => "passed"} = Checkout.demo(project, nil, "j1")
+    assert_received :walked
+    assert_received {:presign, %{"project_id" => "p1", "files" => files}}
+    [sarif] = Enum.filter(files, &String.ends_with?(&1, ".sarif"))
+    guid = Path.rootname(sarif)
+
+    assert Enum.sort(files) ==
+             Enum.sort([sarif, "#{guid}/j1/1-log-in.png", "#{guid}/j1/2-ask.png"])
+
+    assert_received {:put, "https://up.example/" <> ^sarif, put}
+
+    assert %{
+             "runs" => [
+               %{
+                 "automationDetails" => %{"id" => "demo/j1", "guid" => ^guid},
+                 "versionControlProvenance" => [
+                   %{"revisionId" => "bbbb222", "properties" => %{"tree" => "aaaa111"}}
+                 ],
+                 "invocations" => [%{"exitCode" => 0}]
+               }
+             ]
+           } = Jason.decode!(put[:body])
+
+    assert_received {:push, "uploaded", %{"guids" => [^guid]}}
+    refute File.exists?(Path.join([project, ".code_my_spec", "evidence", guid]))
   end
 
   test "loop-waits-on-evidence: criterion 6 - certify is given its evidence context and correlation, and the new evidence is presigned, PUT, marked uploaded and deleted",

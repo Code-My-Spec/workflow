@@ -43,6 +43,53 @@ defmodule Workflow.Upload do
     end
   end
 
+  @doc """
+  Sends the `.png` files in `dir` (any folder of it) as one run of `context`:
+  a SARIF file the loop writes for it, `<guid>.sarif` in the evidence folder,
+  with each screenshot at `<guid>/<journey>/<name>.png`, where the server
+  shows a run's slides. `run` gives its `tree`, `commit`, `started` and
+  `finished`. None: nothing is sent. Always `:ok`.
+  """
+  @spec slides(String.t(), String.t(), String.t(), String.t(), map()) :: :ok
+  def slides(project, dir, context, journey, run) do
+    case Path.wildcard(Path.join(dir, "**/*.png")) do
+      [] ->
+        :ok
+
+      shots ->
+        guid = uuid()
+        to = Path.join([folder(project), guid, journey])
+        File.mkdir_p!(to)
+        for shot <- shots, do: File.cp!(shot, Path.join(to, Path.basename(shot)))
+        File.write!(Path.join(folder(project), guid <> ".sarif"), sarif(guid, context, run))
+        upload(project)
+    end
+  end
+
+  defp sarif(guid, context, run) do
+    Jason.encode!(%{
+      "version" => "2.1.0",
+      "runs" => [
+        %{
+          "tool" => %{"driver" => %{"name" => "demo"}},
+          "automationDetails" => %{"id" => context, "guid" => guid, "correlationGuid" => guid},
+          "versionControlProvenance" => [
+            %{"revisionId" => run.commit, "properties" => %{"tree" => run.tree}}
+          ],
+          "invocations" => [
+            %{
+              "exitCode" => 0,
+              "executionSuccessful" => true,
+              "startTimeUtc" => run.started,
+              "endTimeUtc" => run.finished
+            }
+          ],
+          "results" => []
+        }
+      ]
+    })
+  end
+
   defp send_files(dir, files) do
     project_id = (Workflow.Project.get(:server) || %{})["project_id"]
 

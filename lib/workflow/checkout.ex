@@ -1180,16 +1180,38 @@ defmodule Workflow.Checkout do
   @doc """
   Runs the project's demo, as `just demo <dir>` into the `demo` folder of the tree's
   analysis directory, the way certify is run, with the evidence context
-  `demo/<work id>`: the evidence it leaves (its screenshots) is sent up as
-  certify's is. A project with no `demo` recipe has no demo:
+  `demo/<work id>`: the evidence it leaves is sent up as certify's is, and the
+  screenshots it leaves in its folder are sent up as the work's slides
+  (`Workflow.Upload.slides/5`). A project with no `demo` recipe has no demo:
   `%{"status" => "none"}`, which sends a journey back to its coder to make one
   (`Workflow.Journey`).
   """
   @spec demo(String.t(), String.t() | nil, String.t()) :: map()
   def demo(root, dir, id) do
-    case cmd("just", ["--show", "demo"], cd: Path.join(root, dir || "."), stderr_to_stdout: true) do
-      {_shown, 0} -> analyse(root, dir, "demo", [], "demo", "demo/#{id}")
-      _no_recipe -> %{"status" => "none"}
+    project = Path.join(root, dir || ".")
+    started = now()
+
+    case cmd("just", ["--show", "demo"], cd: project, stderr_to_stdout: true) do
+      {_shown, 0} ->
+        found = analyse(root, dir, "demo", [], "demo", "demo/#{id}")
+
+        # Seen live (2026-12-11): a demo left five screenshots in its folder and
+        # its owner's page showed none: only the evidence folder went up.
+        with %{"status" => "passed", "dir" => shots} <- found,
+             {:ok, tree} <- git(root, ~w(rev-parse HEAD^{tree})),
+             {:ok, commit} <- git(root, ~w(rev-parse HEAD)) do
+          Workflow.Upload.slides(project, shots, "demo/#{id}", id, %{
+            tree: tree,
+            commit: commit,
+            started: started,
+            finished: now()
+          })
+        end
+
+        found
+
+      _no_recipe ->
+        %{"status" => "none"}
     end
   end
 

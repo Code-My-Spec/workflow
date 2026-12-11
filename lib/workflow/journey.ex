@@ -23,7 +23,8 @@ defmodule Workflow.Journey do
   @make_demo "A journey goes to its owner only with a demo: add or fix the justfile's " <>
                "`demo` recipe so that `just demo <dir>` walks this journey once in a real " <>
                "browser, from the start, and saves a screenshot of the page each stage ends " <>
-               "on into `<dir>`. Commit it with the work."
+               "on into `<dir>`, named `<stage number>-<stage>.png` (`1-sign-in.png`). " <>
+               "Commit it with the work."
 
   @impl true
   def steps, do: Workflow.Workflows.steps!(@noun)
