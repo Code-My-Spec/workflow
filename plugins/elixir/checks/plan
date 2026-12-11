@@ -1,0 +1,7 @@
+# The architect's work changes no code, so the loop runs no project certify for
+# it: this holds the code to the structure file as the architect left it.
+if [ ! -f mix.exs ]; then
+  echo "The elixir plugin's check ran in a checkout with no mix.exs: the project's type does not match its code. Correct the project's type; sending this work back will not fix it."
+  exit 1
+fi
+exec env MIX_ENV=test mix client_utils.structure
