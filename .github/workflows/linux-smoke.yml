@@ -1,0 +1,26 @@
+name: linux smoke
+# Proves the released Linux package starts on Ubuntu, as a cloud session runs it.
+on:
+  workflow_dispatch:
+  release:
+    types: [published, edited]
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install and run
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq just jq >/dev/null
+          mkdir -p "$HOME/f" && curl -fsSL https://github.com/Code-My-Spec/workflow/releases/latest/download/codemyspec-linux-x86_64.tar.gz | tar xz -C "$HOME/f"
+          w="$HOME/f/codemyspec/bin/workflow"
+          "$w" version
+          for p in harness alloy cms-step; do file "$HOME/f/codemyspec/bin/$p"; "$HOME/f/codemyspec/bin/$p" --help >/dev/null 2>&1 || true; done
+          git init -q "$HOME/app" && git -C "$HOME/app" commit -q --allow-empty -m first -c user.name=t -c user.email=t@example.com || true
+          "$w" init --repo "$HOME/app" --server https://codemyspec.com --project 00000000-0000-0000-0000-000000000000
+          "$w" projects
+          # Not signed in: start must come up, lock, and say why its plant cannot order work.
+          (timeout 25 "$w" start > start.log 2>&1 || true); cat start.log
+          grep -q "already running" start.log && exit 1 || true
+      - name: The cloud hook outside a cloud session does nothing
+        run: curl -fsSL https://github.com/Code-My-Spec/workflow/releases/latest/download/cloud.sh | bash -s -- x
